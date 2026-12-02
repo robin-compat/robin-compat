@@ -123,6 +123,9 @@ module Robin
           end
         end
 
+        # Whether +lock+ is one of sidekiq-unique-jobs' lock types.
+        def lock_type?(lock) = RELEASES.key?(lock.to_s) || RUNTIME.include?(lock.to_s)
+
         # Warns, on +klass+'s definition, about lock options robin-compat
         # doesn't follow as sidekiq-unique-jobs does.
         def check(klass, options)
@@ -130,7 +133,7 @@ module Robin
           return unless lock
 
           problems = []
-          problems << "lock #{lock.inspect} isn't one of sidekiq-unique-jobs' lock types, so no lock is taken" unless RELEASES.key?(lock.to_s) || RUNTIME.include?(lock.to_s)
+          problems << "lock #{lock.inspect} isn't one of sidekiq-unique-jobs' lock types, so no lock is taken" unless lock_type?(lock)
           problems << "an until_expired lock is released when the job succeeds, not when its lock_ttl ends" if lock.to_s == "until_expired"
           conflict = options["on_conflict"]
           conflicts = Array(conflict.instance_of?(Hash) ? conflict.values : conflict).map(&:to_s) - %w[log]

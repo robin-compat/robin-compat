@@ -2,6 +2,8 @@
 
 require_relative "test_helper"
 require "sidekiq-unique-jobs"
+require "sidekiq_unique_jobs/rspec/matchers"
+require "open3"
 
 module UniqueJobsTestJobs
   class UntilExecuted
@@ -257,6 +259,48 @@ class UniqueJobsTest < RobinCompatTest
     assert_equal :ran, SidekiqUniqueJobs::Middleware::Server.new.call(1, 2, 3) { :ran }
     assert_nil SidekiqUniqueJobs::Server.configure(config)
     assert_false require("sidekiq_unique_jobs"), "sidekiq-unique-jobs loads it"
+  end
+
+  # have_valid_sidekiq_options passes for the lock options
+  # sidekiq-unique-jobs takes, and says what's wrong with others.
+  def test_the_rspec_matcher_validates_lock_options
+    matchers = Object.new.extend(SidekiqUniqueJobs::RSpec::Matchers)
+    job = ->(**options) { Class.new { include Sidekiq::Job }.tap { |c| c.sidekiq_options(**options) } }
+    valid = ->(klass) { matchers.have_valid_sidekiq_options.matches?(klass) }
+
+    assert valid.call(UniqueJobsTestJobs::UntilExecuted)
+    assert valid.call(job.call(lock: :until_executing, on_conflict: :log))
+    assert valid.call(job.call(lock: :while_executing, on_conflict: {client: :reject, server: "reschedule"}))
+    refute valid.call(job.call(on_conflict: :log)), "no lock"
+    refute valid.call(job.call(lock: :until_executing, on_conflict: :ignore))
+    matcher = matchers.have_valid_sidekiq_options(:anything)
+    bad = job.call(lock: :sometimes, on_conflict: {client: :log, server: :drop})
+
+    refute matcher.matches?(bad)
+    assert_equal "Expected #{bad} to have valid sidekiq options but found the following problems:\n" \
+      "lock: :sometimes isn't a lock type\non_conflict: drop isn't a strategy\n", matcher.failure_message
+    assert_equal "have valid sidekiq options", matcher.description
+  end
+
+  # Where RSpec is loaded, its examples get the matcher.
+  def test_the_rspec_matcher_is_included_where_rspec_is_loaded
+    included = []
+    rspec = Object.new
+    rspec.define_singleton_method(:configure) { |&block| block.call(Struct.new(:modules) { def include(mod) = modules << mod }.new(included)) }
+    SidekiqUniqueJobs::RSpec::Matchers.include_in(rspec)
+
+    assert_equal [SidekiqUniqueJobs::RSpec::Matchers], included
+    assert_nil SidekiqUniqueJobs::RSpec::Matchers.include_in(nil), "without RSpec"
+  end
+
+  # Its testing file turns on Sidekiq's fake mode and loads the matcher,
+  # as the gem's does.
+  def test_its_testing_file_turns_on_fake_mode
+    code = 'require "sidekiq_unique_jobs/testing"; p [Sidekiq::Testing.mode, SidekiqUniqueJobs::RSpec::Matchers.instance_method(:have_valid_sidekiq_options).owner]'
+    out, status = Open3.capture2e(RbConfig.ruby, "-I", File.expand_path("../lib", __dir__), "-e", code)
+
+    assert_predicate status, :success?, out
+    assert_equal "[:fake, SidekiqUniqueJobs::RSpec::Matchers]\n", out
   end
 
   def test_its_web_file_loads
