@@ -60,6 +60,9 @@ class InteropTest < Minitest::Test
     Robin.config.poll_interval = 0.1
     Robin.config.fetch_timeout = 0.2
     Sidekiq.instance_variable_set(:@config, nil)
+    # (No schedule left by another test: a server started here boots
+    # sidekiq-scheduler, which would push its jobs as they came due.)
+    Sidekiq.instance_variable_set(:@schedule, nil)
     Robin.redis { |c| c.call("FLUSHDB") }
     InteropRuns::RAN.clear
     FlakyJob::FAILED.clear

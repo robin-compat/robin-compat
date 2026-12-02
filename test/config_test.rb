@@ -164,6 +164,10 @@ class ConfigTest < RobinCompatTest
   end
 
   def test_events
+    # (Only this test's hooks: robin-compat's own startup hooks boot
+    # sidekiq-cron's and sidekiq-scheduler's pollers, whose threads would
+    # outlive the test.)
+    config.lifecycle.fetch(:startup).clear
     seen = []
     sidekiq.on(:beat) { seen << :beat }
     sidekiq.on(:heartbeat) { seen << :heartbeat }

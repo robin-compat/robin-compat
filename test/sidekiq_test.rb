@@ -174,6 +174,21 @@ class SidekiqModuleTest < RobinCompatTest
     assert_true config.server_middleware.exists?(Robin::Compat::UniqueJobs::RuntimeLock)
   end
 
+  # What defaults! adds goes on the config it's given, not Sidekiq's own.
+  def test_defaults_change_only_the_config_given
+    other = Robin::Config.new
+    Sidekiq.defaults!(other)
+
+    assert_true other.server_middleware.exists?(Robin::Compat::UniqueJobs::RuntimeLock)
+    assert_equal [Sidekiq::CRON_START, Sidekiq::SCHEDULER_START], other.lifecycle.fetch(:startup) & [Sidekiq::CRON_START, Sidekiq::SCHEDULER_START]
+    config.server_middleware.remove(Robin::Compat::UniqueJobs::RuntimeLock)
+    config.lifecycle.fetch(:startup).clear
+    Sidekiq.defaults!(Robin::Config.new)
+
+    assert_false config.server_middleware.exists?(Robin::Compat::UniqueJobs::RuntimeLock)
+    assert_empty config.lifecycle.fetch(:startup)
+  end
+
   def test_defaults_leave_robins_batch_status_without_sidekiq_batch
     require "sidekiq/batch"
     batch = Sidekiq.send(:remove_const, :Batch)

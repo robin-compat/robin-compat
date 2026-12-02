@@ -192,6 +192,15 @@ class RedisConnectionTest < RobinCompatTest
     assert_same :shut_down, Sidekiq::RedisConnection::Pool.new(fake).shutdown { nil }
   end
 
+  # Waiting too long for one of the pool's connections raises
+  # redis-client's error, as Sidekiq's pool does.
+  def test_a_pool_checkout_timeout_is_redis_clients
+    busy = Object.new
+    busy.define_singleton_method(:with) { |&| raise Robin::Redis::Pool::TimeoutError, "no connection" }
+
+    assert_raises(RedisClient::CheckoutTimeoutError) { Sidekiq::RedisConnection::Pool.new(busy).with { nil } }
+  end
+
   def test_info_parses_lines
     c = Sidekiq::RedisConnection::Connection.new(Fake.new("# Server\r\nredis_version:8.0.1\r\nexecutable:C:\\redis\r\n\r\nempty:\r\n"))
 

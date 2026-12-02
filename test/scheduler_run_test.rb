@@ -660,6 +660,9 @@ class SidekiqSchedulerRunTest < RobinCompatTest
     end
 
     assert_equal [Sidekiq.default_configuration], booted
+    # (These tests use its interface, so it's loaded: a server here would
+    # run its jobs.)
+    assert_predicate Sidekiq, :scheduler?
     assert_equal 1, config.lifecycle.fetch(:startup).count { |hook| hook.equal?(Sidekiq::SCHEDULER_START) }
     Sidekiq.defaults!(config)
 
