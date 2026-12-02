@@ -71,8 +71,10 @@ module Sidekiq
         given = opts.to_h # Sidekiq takes nil as no options
         (@sidekiq_options_given ||= {}).merge!(given.transform_keys(&:to_s))
         opts = Job.stringify(given)
-        # A pool (a shard's Redis) stays with the class rather than the job.
+        # A pool (a shard's Redis) and a client class stay with the class
+        # rather than the job.
         @sidekiq_pool = opts.delete("pool") if opts.key?("pool")
+        @sidekiq_client_class = opts.delete("client_class") if opts.key?("client_class")
         # Sidekiq encrypts the last argument only.
         opts["encrypt"] = "last" if opts["encrypt"]
         robin_options(opts)
@@ -107,6 +109,10 @@ module Sidekiq
       end
 
       def sidekiq_pool = @sidekiq_pool || (superclass.sidekiq_pool if superclass.respond_to?(:sidekiq_pool))
+
+      # The client class its jobs are pushed with (sidekiq_options
+      # client_class:, Sidekiq::TransactionAwareClient, say), if any.
+      def sidekiq_client_class = @sidekiq_client_class || (superclass.sidekiq_client_class if superclass.respond_to?(:sidekiq_client_class))
 
       # The block gets (retry count, exception, job): the count is 0 the
       # first time the job fails.
@@ -146,11 +152,11 @@ module Sidekiq
       def client_push(item)
         item = item.transform_keys(&:to_s)
         pool = item.delete("pool") || sidekiq_pool
-        client = Client.new(pool: pool)
-        client.push(item)
+        client_class = item.delete("client_class") || sidekiq_client_class || Client
+        client_class.new(pool: pool).push(item)
       end
 
-      def build_client = Client.new(pool: sidekiq_pool)
+      def build_client = (sidekiq_client_class || Client).new(pool: sidekiq_pool)
 
       # A job's uniqueness: the digest covers its class, queue and what
       # sidekiq_unique_context returns (the class may define it, given the
