@@ -14,6 +14,34 @@ module SidekiqUniqueJobs
     def config = Robin::Compat::UniqueJobs.config
 
     def configure = yield(config)
+
+    # Where it logs: Sidekiq's logger, as the gem's is by default.
+    def logger = Sidekiq.logger
+
+    # The callbacks for lock events (on.duplicate, on.lock_failed and the
+    # rest), which an app's initializer sets. They're kept, so it runs,
+    # but Robin's unique jobs don't call them, which is logged.
+    def reflect
+      yield reflections
+      logger.warn("sidekiq-unique-jobs' reflections (SidekiqUniqueJobs.reflect) aren't called on Robin")
+    end
+
+    def reflections = @reflections ||= Reflections.new
+  end
+
+  # The callbacks SidekiqUniqueJobs.reflect was given, by event.
+  class Reflections
+    attr_reader :handlers
+
+    def initialize
+      @handlers = {}
+    end
+
+    def method_missing(name, *args, &block)
+      (block && args.empty?) ? @handlers[name] = block : super
+    end
+
+    def respond_to_missing?(*) = true
   end
 
   # Robin takes the locks itself, so the gem's middleware does nothing.
@@ -28,6 +56,7 @@ module SidekiqUniqueJobs
   end
 
   module Server
-    def self.configure(_config) = nil
+    def self.configure(_config)
+    end
   end
 end

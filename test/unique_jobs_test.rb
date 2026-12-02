@@ -89,6 +89,34 @@ class UniqueJobsTest < RobinCompatTest
     assert_equal [8.0, 30 * 86_400, 9], [ttl.call({}), ttl.call("lock_ttl" => ->(_args) { 1 }), ttl.call("unique_for" => 9)]
   end
 
+  # Apps log through it (Publishing API does, in its Sidekiq web page):
+  # Sidekiq's logger, as the gem's is by default.
+  def test_it_logs_to_sidekiqs_logger
+    assert_same Sidekiq.logger, SidekiqUniqueJobs.logger
+  end
+
+  # An initializer's reflections are kept, so it runs, and that Robin
+  # doesn't call them is logged.
+  def test_reflections_are_kept_and_not_called
+    logged = StringIO.new
+    config.logger = Logger.new(logged)
+    duplicate = ->(_job) {}
+    SidekiqUniqueJobs.reflect do |on|
+      on.duplicate(&duplicate)
+      on.lock_failed { |_job| nil }
+    end
+
+    assert_equal %i[duplicate lock_failed], SidekiqUniqueJobs.reflections.handlers.keys
+    assert_same duplicate, SidekiqUniqueJobs.reflections.handlers[:duplicate]
+    assert_same SidekiqUniqueJobs.reflections, SidekiqUniqueJobs.reflections
+    assert_includes logged.string, "sidekiq-unique-jobs' reflections (SidekiqUniqueJobs.reflect) aren't called on Robin"
+    assert_respond_to SidekiqUniqueJobs.reflections, :anything
+    assert_raises(NoMethodError) { SidekiqUniqueJobs.reflections.duplicate }
+    assert_raises(NoMethodError) { SidekiqUniqueJobs.reflections.duplicate(1) { nil } }
+  ensure
+    SidekiqUniqueJobs.instance_variable_set(:@reflections, nil)
+  end
+
   def test_turned_off_it_takes_no_locks
     SidekiqUniqueJobs.configure { |c| c.enabled = false }
     2.times { UntilExecuted.perform_async(1) }

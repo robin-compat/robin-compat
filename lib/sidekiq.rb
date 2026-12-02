@@ -9,8 +9,10 @@ require "robin/compat/unique_jobs"
 # on Sidekiq's Redis data where it is: no prefix on the keys a job's life
 # runs through, the same job fields and units, the same process records.
 module Sidekiq
-  # The Sidekiq version whose interface this matches.
+  # The Sidekiq version whose interface this matches, and its major
+  # version, which gems and apps check (Sidekiq::MAJOR >= 8, say).
   VERSION = "8.1.0"
+  MAJOR = 8
   NAME = "Sidekiq"
 
   Shutdown = Robin::Shutdown

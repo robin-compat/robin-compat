@@ -22,6 +22,7 @@ class SidekiqModuleTest < RobinCompatTest
 
   def test_constants
     assert_equal "8.1.0", Sidekiq::VERSION
+    assert_equal 8, Sidekiq::MAJOR
     assert_equal "Sidekiq", Sidekiq::NAME
     assert_same Robin::Shutdown, Sidekiq::Shutdown
     assert_true Sidekiq.pro?
