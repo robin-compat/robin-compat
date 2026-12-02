@@ -273,7 +273,7 @@ module Sidekiq
   # get Thread.current[:sidekiq_capsule], jobs take sidekiq-unique-jobs'
   # runtime locks (see Robin::Compat::UniqueJobs::RuntimeLock), and servers
   # run sidekiq-cron's and sidekiq-scheduler's jobs (see CRON_START and
-  # SCHEDULER_START).
+  # SCHEDULER_START). Robin's default logger becomes a Sidekiq::Logger.
   def self.defaults!(config)
     config.event_handlers << CAPSULE_TRACKER unless config.event_handlers.include?(CAPSULE_TRACKER)
     config.server_middleware.add(Robin::Compat::UniqueJobs::RuntimeLock) # once: add replaces it
@@ -287,6 +287,14 @@ module Sidekiq
     config.max_retries = 25 if config.max_retries == 20
     config.job_timestamps = :seconds if compatible_before?("8.0")
     config.retry_backoff ||= Job::RETRY_BACKOFF
+    # Sidekiq's default logger is a Sidekiq::Logger, which apps' tests
+    # expect (expect_any_instance_of(Sidekiq::Logger), say): Robin's
+    # default (a ::Logger on $stdout with Robin's formatter) is made one,
+    # and a logger of the app's own is left as it is.
+    logger = config.logger
+    if logger.instance_of?(::Logger) && logger.formatter.instance_of?(Robin::JobLogger::Formatter)
+      config.logger = Logger.new($stdout, level: logger.level, formatter: logger.formatter)
+    end
     # With sidekiq/batch loaded, batch callbacks get Sidekiq's status.
     if defined?(Batch::Status) && config.batch_status_class == Robin::Batch::Status
       config.batch_status_class = Batch::Status

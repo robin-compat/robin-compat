@@ -175,6 +175,28 @@ class SidekiqModuleTest < RobinCompatTest
     assert_true config.server_middleware.exists?(Robin::Compat::UniqueJobs::RuntimeLock)
   end
 
+  # Robin's default logger becomes a Sidekiq::Logger, as Sidekiq's default
+  # is one, with its level and formatter. An app's own is kept.
+  def test_defaults_make_robins_logger_a_sidekiq_logger
+    fresh = Robin::Config.new
+    robins = fresh.logger
+    robins.level = ::Logger::WARN
+    Sidekiq.defaults!(fresh)
+
+    assert_instance_of Sidekiq::Logger, fresh.logger
+    assert_equal ::Logger::WARN, fresh.logger.level
+    assert_same robins.formatter, fresh.logger.formatter
+    assert_same $stdout, fresh.logger.instance_variable_get(:@logdev).dev
+    [::Logger.new(nil), ::Logger.new(nil, formatter: Robin::JobLogger::JSONFormatter.new),
+      Class.new(::Logger).new(nil, formatter: Robin::JobLogger::Formatter.new)].each do |own|
+      mine = Robin::Config.new
+      mine.logger = own
+      Sidekiq.defaults!(mine)
+
+      assert_same own, mine.logger
+    end
+  end
+
   # What defaults! adds goes on the config it's given, not Sidekiq's own.
   def test_defaults_change_only_the_config_given
     other = Robin::Config.new
