@@ -1,0 +1,205 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.2.0] - 2026-12-02
+
+### Added
+
+- `Sidekiq::Logger::Formatters::Base`, which apps' own log formatters
+  subclass (GOV.UK's JSON one does), with `tid`, `ctx`,
+  `format_context` and `COLORS`.
+- `require "sidekiq_unique_jobs/web"` loads, as `sidekiq/cron/web` does,
+  logging that Robin's dashboard doesn't show unique job locks.
+- Apps written for Sidekiq 6.5 can say so: `Sidekiq.compatible_with`
+  takes 6.5, whose jobs record their times in seconds, as 7's do, and
+  Sidekiq 6.5's settings on the module work (`Sidekiq.options`,
+  `Sidekiq[:key]`, `Sidekiq.server_middleware`,
+  `Sidekiq.default_worker_options`, `Sidekiq.error_handlers`,
+  `Sidekiq.on` and the rest), as `config.log_formatter` does.
+- For apps written for Sidekiq 6.5, `Sidekiq.redis` and
+  `Sidekiq.redis_pool` give redis-rb clients, as Sidekiq 6.5's did.
+- Sidekiq 6.5's `namespace` redis option puts every key under the
+  namespace, and `reconnect_delay` and `reconnect_delay_max` are taken
+  (and left to Robin, which reconnects itself).
+- Rails 6.1, 7.0 and 7.1 support, with robin 0.2.0 (whose Rails
+  integration needs 6.1 now): CI runs every test against each Rails
+  release line from 6.1 (`RAILS_VERSION` picks one).
+- Ruby 3.3 support, with robin 0.2.0 (which needs Ruby 3.3 now): CI runs
+  every test on it.
+
+### Fixed
+
+- For apps written for Sidekiq before 7.1, a testing mode set without a
+  block inside another mode's block holds for the rest of the block, as
+  it did then.
+- `get_sidekiq_options` gives a class's options with their values as
+  given (`queue: :low` stays `:low`), as Sidekiq does, and before 8.0,
+  the keys of Hash values as given too. It gave them as Robin reads
+  them, in Strings. robin-compat's own code reads those now from
+  `robin_sidekiq_options`.
+- `require "sidekiq/middleware/i18n"` works: Sidekiq's middleware that
+  saves `I18n.locale` in each job pushed and runs the job in it (or in
+  `I18n.default_locale`, without one). The file wasn't there, so an app
+  requiring it (diaspora*'s Sidekiq initializer does) failed to boot.
+- `Sidekiq::Work.new` takes Sidekiq 7's form of a job's work, as apps
+  build one in their tests: the payload's JSON, `run_at` in epoch
+  seconds, and maybe no queue. It raised a `KeyError` for the missing
+  queue, encoded the payload again and read `run_at` as milliseconds,
+  failing Discourse's long-running job logger spec.
+- `Sidekiq::Testing`'s fake mode reads `Time.now`, as Sidekiq's does, so
+  a test's frozen or travelled clock (Rails' `freeze_time`, Timecop) sets
+  a job's `enqueued_at` and whether it's due later. It read the system
+  clock, so Discourse's specs, which freeze it and match a job's time,
+  found no job. For an app written for Sidekiq 7, `enqueued_at` is
+  `Time.now.to_f`, as there.
+- A middleware chain's entries have `args` beside `klass`, as Sidekiq's
+  do (with robin 0.2.0), so a chain can be rebuilt from its `entries`.
+  Discourse's specs restore Sidekiq's server chain so, and the
+  `NoMethodError` left rows they made in the database, failing about 40
+  later specs.
+- sidekiq-limit_fetch's queue limits work, on Robin's limiters.
+  Removing the gem (which depends on the real Sidekiq), as the README
+  says to, left `Sidekiq::Queue["name"].limit=` and
+  `Sidekiq::LimitFetch` undefined, so Dawarich's reverse geocoding
+  limits raised a NameError and nothing held its queue to its geocoding
+  provider's rate. `limit=` and `process_limit=`, `:limits:` and
+  `:process_limits:`, and `Sidekiq::LimitFetch::Global::Selector` (which
+  apps prepend to) are there: a worker skips a queue at its limit, and a
+  job over one is rescheduled, never counting as failing.
+- A subclass of `Sidekiq::Web` can be mounted, as in Sidekiq, sharing
+  its settings, and it may override Sidekiq 8's `safe_request?(env)` to
+  refuse requests (answered by `deny`, with a 403). Its settings were its
+  own and empty, so every request to Dawarich's subclass raised
+  `undefined method 'reverse' for nil`. As in Sidekiq 8, `safe_request?`
+  passes requests that change nothing and those the browser says came
+  from the dashboard's own pages (`Sec-Fetch-Site: same-origin`).
+- `multi(watch: keys)` on the connection `Sidekiq.redis` yields works,
+  as with redis-client: the keys are watched, the block can read them to
+  decide what to queue, and the transaction is dropped, returning `nil`,
+  if one changed meanwhile. It raised an `ArgumentError`, failing
+  Dawarich's geocoded-stats bookkeeping.
+- Sidekiq's API (`Sidekiq::Queue`, `Sidekiq::ScheduledSet`,
+  `Sidekiq::RetrySet` and the rest) loads when it's first used, without
+  a `require "sidekiq/api"`. In a Sidekiq app something has always
+  loaded it (`Sidekiq::Web`, sidekiq-cron and sidekiq-limit_fetch require
+  it), and apps rely on that: Dawarich's user deletion failed to cancel
+  the user's scheduled jobs, rescuing a NameError.
+- `Sidekiq::Logger` is a `::Logger`, as in Sidekiq, so
+  `config.logger = Sidekiq::Logger.new($stdout)` works. It was only a
+  namespace for the formatters, and a server whose `configure_server`
+  block made one (Dawarich's does) failed to boot with `undefined method
+  'new' for module Sidekiq::Logger`. `Formatters::Plain` (Sidekiq 8) and
+  `log_at` (Sidekiq 7) are there too.
+- Redis errors from `Sidekiq.redis` and `Sidekiq.redis_pool` are
+  redis-client's, as with Sidekiq, so an app's `rescue
+  RedisClient::CommandError` (or `ConnectionError`, `TimeoutError` and
+  the rest) catches them. robin-compat depends on the redis-client gem,
+  as Sidekiq does: without it, the `RedisClient` constant an app named
+  was undefined, and Feedbin's rescue of a RENAMENX of a missing key
+  raised a NameError instead. Command errors take redis-client's class
+  for their code (`WrongTypeError`, `NoScriptError` and so on), and each
+  keeps Robin's error as its cause.
+- A class that includes `Sidekiq::IterableJob` is a `Sidekiq::Job`, as
+  in Sidekiq. It had all of `Sidekiq::Job`'s methods but not the module,
+  so `include?(Sidekiq::Job)` and `< Sidekiq::Job` were false: HCB's
+  check that every scheduled class is a job failed on its iterable job.
+- sidekiq-throttled's `sidekiq_throttle` works, on Robin's limiters.
+  Removing the gem (which depends on the real Sidekiq), as the README
+  says to, left it undefined, so throttled job classes (47 of Forem's)
+  failed to load. A job over a concurrency limit or a threshold is
+  rescheduled, without counting as a failure, and `require
+  "sidekiq/throttled"`, `Sidekiq::Throttled::Job` (and `Worker`),
+  `sidekiq_throttle_as`, `Registry` and `configure` are there.
+- sidekiq-unique-jobs' `lock:` options make Sidekiq jobs unique, as
+  Robin's unique jobs. They were kept and silently ignored, so duplicates
+  of every locked job ran, though the README said to remove the gem.
+  `until_executed`, `until_executing`, `while_executing` and
+  `until_and_while_executing` locks are followed, with `lock_ttl` and
+  `lock_args_method`, and `SidekiqUniqueJobs.configure` (with `enabled`
+  and `lock_ttl`) works without the gem. Options it doesn't follow are
+  logged as a warning when a class loads.
+- `require "sidekiq/fetch"` loads `Sidekiq::BasicFetch`, and a subclass
+  set as `config[:fetch_class]` chooses the queues Robin's workers fetch
+  from, with its `queues_cmd`. Sure's worker, whose fetch class holds
+  its low-priority AI queue back while a chat needs the AI thread,
+  failed to boot with "cannot load such file -- sidekiq/fetch". A
+  `retrieve_work` of the class's own isn't called, as Robin fetches the
+  jobs itself (Robin logs a warning). This needs robin 0.2.0, for its
+  `queue_filter`.
+- Iterable jobs run `on_start` and `on_resume` after `build_enumerator`,
+  as Sidekiq's do, and none of the hooks when it returns nil. They ran
+  before it, so Mastodon's terms of service worker, which loads its
+  record in `build_enumerator`, failed in `on_start`. And `perform` can
+  be called on a new instance, as apps' tests do: it failed with
+  "undefined method '[]' for nil". This needs robin 0.2.0.
+- A job with a `payload` of its own (a method, or `@payload`, as
+  Mastodon's ActivityPub workers memoize their JSON in) keeps it. Robin
+  set the job hash with `payload=`, so those workers sent the job hash
+  in place of their JSON. This needs robin 0.2.0, which keeps the job
+  hash in `robin_payload`.
+- `Sidekiq::Testing` runs Active Job jobs: inline mode runs them as
+  they're pushed, and in fake mode `Sidekiq::ActiveJob::Wrapper.jobs`
+  (or Sidekiq 7's `JobWrapper`) lists them, and `drain`, `perform_one`
+  and `Sidekiq::Job.drain_all` run them. Robin's wrapper, which they run
+  on, is a Sidekiq job now, as Sidekiq's is. Inline mode failed with
+  "undefined method 'process_job' for class Robin::ActiveJob::Wrapper",
+  which made every `deliver_later` in an inline block fail.
+- `Sidekiq::Cron::Support` is there, with sidekiq-cron's
+  `safe_constantize` and `load_yaml`, and cron jobs and the schedule
+  loader go through it as sidekiq-cron's do. Chatwoot's initializer
+  parses its schedule with `load_yaml`, so its worker failed to boot
+  with "uninitialized constant Sidekiq::Cron::Support".
+- Job classes, their jobs and Active Job classes have
+  `sidekiq_options_hash`, the class's options with their values as
+  given (a Symbol stays one), which Sidekiq keeps in that class
+  attribute. Apps' tests that checked an option with it failed with
+  "undefined method".
+- `Sidekiq::Config.new` takes no arguments, or Sidekiq's options, as
+  Sidekiq's does, for a configuration of its own with Sidekiq's
+  defaults. It required a Robin::Config, so apps' tests that built one
+  failed with "wrong number of arguments".
+- `require "sidekiq-scheduler/web"` loads `Sidekiq::Web`, as
+  sidekiq-scheduler's does. Routes that required only it (Mastodon's do)
+  failed to mount the dashboard with "uninitialized constant
+  Sidekiq::Web".
+- `bundle exec sidekiq` boots a Rails app with Active Job's `:sidekiq`
+  adapter. It loaded Rails's own adapter instead, which failed with
+  "sidekiq is not part of the bundle".
+- `gem "robin-compat"` loads Pro's and Enterprise's interfaces, as Bundler
+  loaded sidekiq-pro and sidekiq-ent when they were in the Gemfile.
+  `Sidekiq::Client.reliable_push!` and `Sidekiq::Batch` were undefined
+  in an initializer unless it required `sidekiq-pro`.
+
+### Changed
+
+- robin-compat is versioned on its own, no longer in step with robin. It
+  depends on robin from 0.2.0 up to (not including) 0.3, so a release of
+  either no longer needs one of the other.
+- The README warns about gems that depend on the sidekiq gem, which bring
+  the real Sidekiq back into the bundle.
+
+## [0.1.2] - 2026-11-22
+
+The first release, alongside Robin 0.1.2. See README.md.
+
+### Added
+
+- A Sidekiq-compatible interface (Sidekiq's OSS, Pro and Enterprise APIs)
+  on Robin, working on Sidekiq's Redis data in place.
+- Support for apps written for Sidekiq 8.0 (and Pro and Enterprise 8.0) as
+  well as 8.1, following 8.0's rules where the two differ.
+- sidekiq-cron's interface (`Sidekiq::Cron::Job`, `config/schedule.yml`),
+  working on sidekiq-cron's jobs in Redis in place.
+- sidekiq-scheduler's interface (the `:scheduler:` section of
+  `config/sidekiq.yml`, `Sidekiq.schedule=`, `Sidekiq::Scheduler`),
+  working on sidekiq-scheduler's schedule in Redis in place.
+- Support for apps written for Sidekiq 7.0 to 7.3:
+  `Sidekiq.compatible_with` names the version, and the forms Sidekiq 8
+  dropped (error handlers with two parameters, `Sidekiq::Work` read as a
+  Hash, nested testing modes) work whatever it is.

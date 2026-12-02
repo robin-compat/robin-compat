@@ -1,0 +1,16 @@
+# frozen_string_literal: true
+
+# The real Sidekiq 6.5, for the interop tests against it
+# (ROBIN_INTEROP_GEMFILE=test/interop/sidekiq-6.5/Gemfile).
+source "https://rubygems.org"
+
+gem "sidekiq", "~> 6.5.0"
+
+# The real sidekiq-cron, for the cron interop test.
+gem "sidekiq-cron", "~> 2.4"
+
+# The real sidekiq-scheduler, for the scheduler interop test.
+gem "sidekiq-scheduler", "~> 5.0"
+
+# Sidekiq 6.5.12 (the last 6.5) needs connection_pool 2.x.
+gem "connection_pool", "< 3"
