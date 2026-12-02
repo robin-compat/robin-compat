@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `Sidekiq::TransactionAwareClient`, and a job class's `client_class`
+  option: a job pushed with it inside an Active Record transaction waits
+  for the transaction to commit (on Robin's transactional push, from
+  Rails 7.2), with its jid at once. GOV.UK's Whitehall pushes jobs this
+  way.
+- `require "sidekiq_unique_jobs/testing"`, which turns on Sidekiq's fake
+  mode and loads sidekiq-unique-jobs' `have_valid_sidekiq_options` RSpec
+  matcher.
+- `Sidekiq::MAJOR`, `SidekiqUniqueJobs.logger`, and
+  `SidekiqUniqueJobs.reflect`, whose callbacks are kept but not called
+  (which is logged). GOV.UK's Publishing API didn't boot without them.
+
+### Changed
+
+- Robin's default logger is a `Sidekiq::Logger`, as Sidekiq's is. A
+  logger of the app's own is left as it is.
+
 ## [0.2.0] - 2026-12-02
 
 ### Added
