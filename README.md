@@ -307,6 +307,9 @@ work side by side.
 
 ## Testing robin-compat
 
+[TESTED_APPS.md](TESTED_APPS.md) lists the open-source apps whose test
+suites robin-compat runs as the real Sidekiq does, and where they differ.
+
 ```sh
 bundle exec rake test
 ```
