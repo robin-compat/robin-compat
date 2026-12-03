@@ -78,9 +78,10 @@ class RedisConnectionTest < RobinCompatTest
   # A connection's config, as redis-client's tells where it goes.
   def test_a_connections_config
     settings = Sidekiq.redis(&:config)
-    url = URI(REDIS_URL)
+    # (The test Redis may be a TCP or a Unix socket URL.)
+    expected = Robin::Redis::Connection::DEFAULTS.merge(Robin::Redis::Connection.parse_url(REDIS_URL))
 
-    assert_equal [url.host, url.port, nil, Integer(url.path.delete_prefix("/")), nil, false],
+    assert_equal expected.values_at(:host, :port, :path, :db, :username, :ssl),
       settings.to_h.values_at(:host, :port, :path, :db, :username, :ssl)
     assert_false settings.ssl?
   end

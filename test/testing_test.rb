@@ -295,21 +295,18 @@ class TestingTest < RobinCompatTest
   # does (Discourse's specs freeze it and match a job's enqueued_at).
   def test_fake_mode_follows_a_frozen_clock
     frozen = Time.at(1_700_000_000, 250_500, :usec)
-    Time.singleton_class.alias_method(:unfrozen_now, :now)
-    Time.define_singleton_method(:now) { frozen }
-    HardJob.perform_async(1)
-    HardJob.perform_at(frozen + 10, 2) # in the past by the real clock
-    Sidekiq.compatible_with = "7.3"
-    HardJob.perform_async(3)
+    at_time(frozen) do
+      HardJob.perform_async(1)
+      HardJob.perform_at(frozen + 10, 2) # in the past by the real clock
+      Sidekiq.compatible_with = "7.3"
+      HardJob.perform_async(3)
+    end
     now, later, seconds = HardJob.jobs
 
     assert_equal 1_700_000_000_250, now.fetch("enqueued_at")
     assert_in_delta 1_700_000_010.25, later.fetch("at"), 0.001
     refute later.key?("enqueued_at")
     assert_equal frozen.to_f, seconds.fetch("enqueued_at")
-  ensure
-    Time.singleton_class.alias_method(:now, :unfrozen_now)
-    Time.singleton_class.remove_method(:unfrozen_now)
   end
 
   def test_queues_by_queue_and_class
@@ -591,7 +588,9 @@ class TestingTest < RobinCompatTest
   # starts), as apps' tests run it.
   def test_unique_server_middleware_releases_a_lock_under_testing
     2.times { UntilExecutingJob.perform_async(1) }
-    item = UntilExecutingJob.jobs.sole
+
+    assert_equal 1, UntilExecutingJob.jobs.size
+    item = UntilExecutingJob.jobs.first
 
     assert_equal :ran, unique_server(UntilExecutingJob, item) { :ran }
     UntilExecutingJob.perform_async(1)
@@ -627,7 +626,7 @@ class TestingTest < RobinCompatTest
   # so the middleware only runs the job.
   def test_unique_server_middleware_only_runs_the_job_otherwise
     UntilExecutingJob.perform_async(1)
-    item = UntilExecutingJob.jobs.sole
+    item = UntilExecutingJob.jobs.first
     Sidekiq::Testing.disable!
 
     assert_equal :ran, unique_server(UntilExecutingJob, item) { :ran }

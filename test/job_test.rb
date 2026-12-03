@@ -201,7 +201,7 @@ class JobTest < RobinCompatTest
 
   def test_wait_counts_from_when_it_is_set
     later = Time.now + 3600
-    setter = travel_to(later, with_usec: true) { HardJob.set(wait: 30) }
+    setter = at_time(later) { HardJob.set(wait: 30) }
     setter.perform_async(1)
 
     assert_equal later.to_f + 30, scheduled.first.last
@@ -211,7 +211,7 @@ class JobTest < RobinCompatTest
   # freeze (email-alert-api's compare it exactly), not the system clock.
   def test_scheduling_counts_from_time_now
     now = Time.at(2_000_000_000, 250, :millisecond)
-    travel_to(now, with_usec: true) do
+    at_time(now) do
       HardJob.perform_in(60, 1)
       HardJob.set(wait: 120).perform_async(2)
       HardJob.set(wait_until: 180).perform_async(3)

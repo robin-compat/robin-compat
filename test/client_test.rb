@@ -106,7 +106,7 @@ class ClientTest < RobinCompatTest
   # From Time.now, as on Sidekiq, and at once when that time has come.
   def test_enqueue_in_counts_from_time_now
     now = Time.at(2_000_000_000, 250, :millisecond)
-    travel_to(now, with_usec: true) do
+    at_time(now) do
       Sidekiq::Client.enqueue_to_in("low", 120, ClientTestJob, 1)
       Sidekiq::Client.enqueue_to_in("low", 0, ClientTestJob, 2)
     end

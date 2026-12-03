@@ -88,6 +88,18 @@ module RobinCompatTestHelpers
 
   def config = Robin.config
 
+  # Runs the block with Time.now at +time+ exactly, to the microsecond,
+  # on every Rails (travel_to keeps microseconds only from Rails 7.1,
+  # with with_usec: true). Returns the block's value.
+  def at_time(time)
+    Time.singleton_class.alias_method(:unfrozen_now, :now)
+    Time.define_singleton_method(:now) { time }
+    yield
+  ensure
+    Time.singleton_class.alias_method(:now, :unfrozen_now)
+    Time.singleton_class.remove_method(:unfrozen_now)
+  end
+
   def redis(*) = Robin.redis { |c| c.call(*) }
 
   # The job keys as Sidekiq names them, under the test's prefix.

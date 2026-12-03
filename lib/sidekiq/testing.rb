@@ -46,7 +46,7 @@ module Sidekiq
 
       # The middleware jobs run through in tests (empty by default).
       def server_middleware
-        @server_chain ||= Middleware::Chain.new(Robin::Middleware::Chain.new(Robin.config))
+        @server_chain ||= Middleware::Chain.new
         yield @server_chain if block_given?
         @server_chain
       end
