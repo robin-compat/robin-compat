@@ -259,6 +259,29 @@ class ApiTest < RobinCompatTest
     assert_equal [3.0], result.map(&:score)
   end
 
+  def test_find_job
+    add("retry", 1, job("abc"))
+    add("retry", 2, job("abcd"))
+    set = Sidekiq::RetrySet.new
+    scanned = []
+    set.define_singleton_method(:scan) { |match| super(match).tap { scanned << match } }
+
+    assert_equal [1.0, Sidekiq::SortedEntry], [set.find_job("abc").score, set.find_job("abc").class]
+    assert_nil set.find_job("ab")
+    # It scans for the jid, rather than reading the whole set.
+    assert_equal %w[abc abc ab], scanned
+  end
+
+  # As Sidekiq's, neither finds a job by a nil jid (Exercism looks up the
+  # jobs Active Job's test adapter gave none).
+  def test_find_job_by_a_nil_jid
+    add("retry", 1, job("abc"))
+    enqueue("default", job("abc"))
+
+    assert_nil Sidekiq::RetrySet.new.find_job(nil)
+    assert_nil Sidekiq::Queue.new.find_job(nil)
+  end
+
   # A member a scan returns more than once (as Redis 8.12's B+ tree sorted
   # sets can) is yielded once, where it was first found.
   def test_scan_yields_a_member_returned_twice_once

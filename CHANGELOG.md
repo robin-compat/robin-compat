@@ -29,6 +29,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Robin's default logger is a `Sidekiq::Logger`, as Sidekiq's is. A
   logger of the app's own is left as it is.
 
+### Fixed
+
+- `find_job(nil)` on a sorted set (`Sidekiq::RetrySet.new.find_job(nil)`)
+  raised a `NoMethodError`. It finds nothing, as on Sidekiq. Exercism
+  looks up jobs by a jid Active Job's test adapter didn't give them.
+
 ## [0.2.0] - 2026-12-02
 
 ### Added

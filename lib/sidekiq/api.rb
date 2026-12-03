@@ -144,6 +144,11 @@ module Sidekiq
       super(reverse: true)
     end
 
+    # As Sidekiq's, a scan for the jid's text, so a jid that isn't a
+    # String (nil, as Exercism's jobs look up when Active Job's test
+    # adapter gave them none) finds nothing.
+    def find_job(jid) = scan(jid.to_s).find { |entry| entry.jid == jid }
+
     # Entries whose JSON matches +match+ (a glob: "*" is added on both
     # sides unless it has one), yielded or returned. Each once, though a
     # scan may return one more than once (Redis 8.12's B+ tree sorted sets
