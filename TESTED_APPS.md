@@ -35,6 +35,7 @@ are the final ones.
 | [Manyfold](https://github.com/manyfold3d/manyfold) | Sidekiq 8.1, sidekiq-cron, gitlab-sidekiq-fetcher | 2,589 examples, 1 failure | the same, and its worker runs | 2026-12-02 |
 | [Exercism](https://github.com/exercism/website) | Ruby 4.0, Rails 7.2, Sidekiq 7.3, sidekiq-scheduler, sidekiq-failures | 5,700 runs, 3 errors (its browser tests weren't run) | the same | 2026-12-03 |
 | [Alaveteli](https://github.com/mysociety/alaveteli) | Sidekiq 6.5, sidekiq-limit_fetch | 10,193 examples, 89 failures | the same, apart from date specs run across midnight | 2026-12-03 |
+| [Loomio](https://github.com/loomio/loomio) | Ruby 4.0, Rails 8.0, Sidekiq 7.3, sentry-sidekiq | 1,332 runs, 0 failures | the same | 2026-12-03 |
 | [DfE Register trainee teachers](https://github.com/DFE-Digital/register-trainee-teachers) | Ruby 4.0, Rails 8.1, Sidekiq 6.5, sidekiq-cron | 7,643 examples, 15 failures | the same | 2026-12-02 |
 | [DfE Teaching Vacancies](https://github.com/DFE-Digital/teaching-vacancies) | Ruby 4.0, Rails 8.0, Sidekiq 6.5, sidekiq-cron, sidekiq-limit_fetch | 4,826 examples, 81 failures | the same, apart from browser flakes | 2026-12-02 |
 
@@ -46,13 +47,13 @@ the real Sidekiq. Discourse's full suite wasn't run again after the
 fixes it led to: every difference in the first run was in those 32
 files.
 
-The DfE apps have since moved to Solid Queue, so they ran at their last
-commits with Sidekiq as their Active Job adapter (Register trainee
-teachers at 112755d0c, Teaching Vacancies at 7369f959e and Apply for
-teacher training at 0c3379a4e7), set up for Sidekiq 6.5 as the README
-describes (`Sidekiq.compatible_with = "6.5"`, and the gems they had only
-through Sidekiq or a gem that depends on it: redis, and Apply's
-request_store).
+The DfE apps and Loomio have since moved to Solid Queue, so they ran at
+their last commits with Sidekiq (Register trainee teachers at 112755d0c,
+Teaching Vacancies at 7369f959e, Apply for teacher training at
+0c3379a4e7 and Loomio at 2b255d242). The DfE apps were set up for
+Sidekiq 6.5 as the README describes (`Sidekiq.compatible_with = "6.5"`,
+and the gems they had only through Sidekiq or a gem that depends on it:
+redis, and Apply's request_store).
 
 ## Close, with known differences
 
@@ -61,6 +62,7 @@ request_store).
 | [GOV.UK Whitehall](https://github.com/alphagov/whitehall) | Sidekiq 8.1, sidekiq-scheduler, govuk_sidekiq | 7,599 runs, 1 failure | 2 failures | 2026-12-02 |
 | [GOV.UK Publishing API](https://github.com/alphagov/publishing-api) | Sidekiq 8.1, sidekiq-scheduler, sidekiq-unique-jobs, govuk_sidekiq | 3,045 examples, 0 failures | 11 failures | 2026-12-02 |
 | [DfE Apply for teacher training](https://github.com/DFE-Digital/apply-for-teacher-training) | Ruby 4.0, Rails 8.1, Sidekiq 6.5, sentry-sidekiq, yabeda-sidekiq, request_store-sidekiq | 12,083 examples, 99 failures | 1 more, apart from flaky tests | 2026-12-03 |
+| [Lago](https://github.com/getlago/lago-api) | Ruby 4.0, Rails 8.1, Sidekiq 7.3, sidekiq-throttled, activejob-uniqueness, sentry-sidekiq | 45,590 examples, 29 failures | 9 more | 2026-12-03 |
 
 - **A frozen clock and the scheduled set** (Whitehall, 1 test): Sidekiq
   decides whether a job is for later from `Time.now`, which Timecop and
@@ -74,6 +76,11 @@ request_store).
 - **Robin's dashboard without JavaScript** (Apply, 1 test): its spec
   looks for "Sidekiq" on the page where it mounts `Sidekiq::Web`, which
   Robin's dashboard draws with JavaScript.
+- **sidekiq-throttled's internals** (Lago, 9 tests): its spec of a
+  shared concurrency limit calls the strategy's `throttled?` and
+  `finalize!` with a jid, as sidekiq-throttled's fetcher does, and reads
+  the jids out of sidekiq-throttled's Redis keys. Robin's limiters keep
+  their own keys, and take a job's slot as it runs.
 - **Sidekiq dashboard extensions and sidekiq-unique-jobs' internals**
   (Publishing API, 10 tests): its "Old Locks" dashboard page builds on
   sidekiq-unique-jobs' `Digests` and `Orphans::RubyReaper`, and Robin's
@@ -87,6 +94,5 @@ request_store).
 | [Public Lab plots2](https://github.com/publiclab/plots2) | It runs Ruby 2.7 and Rails 5.2, below Robin's Ruby 3.3 and Rails 6.1. |
 | [Gumroad](https://github.com/antiwork/gumroad) | It uses Sidekiq Pro, which needs a license to install, so there's no run on the real Sidekiq to compare with. |
 | [GitLab](https://github.com/gitlabhq/gitlabhq) | Its suite needs Gitaly and other services, and is too big to run on one machine. |
-| [Loomio](https://github.com/loomio/loomio) | It runs on Solid Queue, not Sidekiq. |
 | [Lobsters](https://github.com/lobsters/lobsters) | It had the sidekiq gem in its Gemfile from 2023 to 2024 but never used it. |
 | [Human Essentials](https://github.com/rubyforgood/human-essentials) | Its last commit with Sidekiq (2021) runs Ruby 2.7 and Sidekiq 6.3, below what Robin and robin-compat support. |
