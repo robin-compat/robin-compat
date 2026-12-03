@@ -30,6 +30,9 @@ are the final ones.
 | [GOV.UK Content Publisher](https://github.com/alphagov/content-publisher) | Sidekiq 6.5, govuk_sidekiq | 1,547 examples, 14 failures | 12 failures, none of them robin-compat's | 2026-11-29 |
 | [CodeTriage](https://github.com/codetriage/CodeTriage) | Ruby 4.0, Sidekiq 8.1 | 222 runs, 0 failures | the same, and its worker runs | 2026-12-02 |
 | [GOV.UK Signon](https://github.com/alphagov/signon) | Sidekiq 8.1, govuk_sidekiq | 1,989 runs, 0 failures | the same | 2026-12-02 |
+| [Manyfold](https://github.com/manyfold3d/manyfold) | Sidekiq 8.1, sidekiq-cron, gitlab-sidekiq-fetcher | 2,589 examples, 1 failure | the same, and its worker runs | 2026-12-02 |
+| [DfE Register trainee teachers](https://github.com/DFE-Digital/register-trainee-teachers) | Ruby 4.0, Rails 8.1, Sidekiq 6.5, sidekiq-cron | 7,643 examples, 15 failures | the same | 2026-12-02 |
+| [DfE Teaching Vacancies](https://github.com/DFE-Digital/teaching-vacancies) | Ruby 4.0, Rails 8.0, Sidekiq 6.5, sidekiq-cron, sidekiq-limit_fetch | 4,826 examples, 81 failures | the same, apart from browser flakes | 2026-12-02 |
 
 Dawarich's other failures on robin-compat come from tests that fail only
 when run in parallel, the app's DNS test stub (which doesn't take the
@@ -38,6 +41,12 @@ message's wording, and yabeda-sidekiq, which had to go as it depends on
 the real Sidekiq. Discourse's full suite wasn't run again after the
 fixes it led to: every difference in the first run was in those 32
 files.
+
+The two DfE apps have since moved to Solid Queue, so they ran at their
+last commits with Sidekiq as their Active Job adapter (112755d0c and
+7369f959e), set up for Sidekiq 6.5 as the README describes
+(`Sidekiq.compatible_with = "6.5"`, and the redis gem, which Register
+trainee teachers had only through Sidekiq).
 
 ## Close, with known differences
 
@@ -69,3 +78,5 @@ files.
 | [Gumroad](https://github.com/antiwork/gumroad) | It uses Sidekiq Pro, which needs a license to install, so there's no run on the real Sidekiq to compare with. |
 | [GitLab](https://github.com/gitlabhq/gitlabhq) | Its suite needs Gitaly and other services, and is too big to run on one machine. |
 | [Loomio](https://github.com/loomio/loomio) | It runs on Solid Queue, not Sidekiq. |
+| [Lobsters](https://github.com/lobsters/lobsters) | It had the sidekiq gem in its Gemfile from 2023 to 2024 but never used it. |
+| [Human Essentials](https://github.com/rubyforgood/human-essentials) | Its last commit with Sidekiq (2021) runs Ruby 2.7 and Sidekiq 6.3, below what Robin and robin-compat support. |
