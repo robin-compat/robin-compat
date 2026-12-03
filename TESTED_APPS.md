@@ -36,6 +36,7 @@ are the final ones.
 | [Exercism](https://github.com/exercism/website) | Ruby 4.0, Rails 7.2, Sidekiq 7.3, sidekiq-scheduler, sidekiq-failures | 5,700 runs, 3 errors (its browser tests weren't run) | the same | 2026-12-03 |
 | [Alaveteli](https://github.com/mysociety/alaveteli) | Sidekiq 6.5, sidekiq-limit_fetch | 10,193 examples, 89 failures | the same, apart from date specs run across midnight | 2026-12-03 |
 | [Loomio](https://github.com/loomio/loomio) | Ruby 4.0, Rails 8.0, Sidekiq 7.3, sentry-sidekiq | 1,332 runs, 0 failures | the same | 2026-12-03 |
+| [GitLab](https://github.com/gitlabhq/gitlabhq) | Rails 8.0, Sidekiq 7.3 (vendored), sidekiq-cron, gitlab-sidekiq-fetcher, sentry-sidekiq | 2,542 examples, 89 failures (its Sidekiq specs, see below) | the same | 2026-12-03 |
 | [DfE Register trainee teachers](https://github.com/DFE-Digital/register-trainee-teachers) | Ruby 4.0, Rails 8.1, Sidekiq 6.5, sidekiq-cron | 7,643 examples, 15 failures | the same | 2026-12-02 |
 | [DfE Teaching Vacancies](https://github.com/DFE-Digital/teaching-vacancies) | Ruby 4.0, Rails 8.0, Sidekiq 6.5, sidekiq-cron, sidekiq-limit_fetch | 4,826 examples, 81 failures | the same, apart from browser flakes | 2026-12-02 |
 
@@ -91,6 +92,15 @@ redis, and Apply's request_store).
   dashboard doesn't take Sidekiq's extension pages (robin-compat warns
   about both as the app boots).
 
+GitLab ran its 135 spec files that name Sidekiq, and those of its
+worker concerns, without Gitaly (the specs that need it fail on both
+runs). Its run on robin-compat set `Sidekiq.compatible_with = "7.3"`, as
+the README describes for apps written for Sidekiq 7, and let through
+the three checks that raise unless Sidekiq is exactly 7.3.9 (they guard
+GitLab's patches of Sidekiq's internals). It ran on robin after 0.2.0:
+GitLab's client middleware needs the job's class as the push gave it,
+and stops pushes by returning false, which robin 0.2.0 doesn't follow.
+
 Gumroad ran the 497 of its 1,925 spec files that touch Sidekiq: those
 under `spec/sidekiq` and `spec/jobs`, and any that name Sidekiq or push
 a job. It installs Sidekiq Pro only with a license, so its run on
@@ -102,6 +112,5 @@ paths through robin-compat's stand-in.
 | App | Why |
 |---|---|
 | [Public Lab plots2](https://github.com/publiclab/plots2) | It runs Ruby 2.7 and Rails 5.2, below Robin's Ruby 3.3 and Rails 6.1. |
-| [GitLab](https://github.com/gitlabhq/gitlabhq) | Its suite needs Gitaly and other services, and is too big to run on one machine. |
 | [Lobsters](https://github.com/lobsters/lobsters) | It had the sidekiq gem in its Gemfile from 2023 to 2024 but never used it. |
 | [Human Essentials](https://github.com/rubyforgood/human-essentials) | Its last commit with Sidekiq (2021) runs Ruby 2.7 and Sidekiq 6.3, below what Robin and robin-compat support. |
