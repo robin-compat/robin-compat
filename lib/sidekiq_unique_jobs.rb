@@ -56,6 +56,52 @@ module SidekiqUniqueJobs
     def respond_to_missing?(*) = true
   end
 
+  # The base of a conflict strategy an app adds
+  # (SidekiqUniqueJobs.config.add_strategy) and names with on_conflict:
+  # its #call runs with the job (+item+) that a held lock dropped.
+  module OnConflict
+    class Strategy
+      attr_reader :item, :redis_pool
+
+      def initialize(item, redis_pool = nil)
+        @item = item
+        @redis_pool = redis_pool
+      end
+
+      def call = raise(NotImplementedError, "needs to be implemented in child class")
+
+      def replace? = false
+    end
+  end
+
+  # The arguments that make a job (a job hash) unique: its class's lock
+  # arguments (see Robin::Compat::UniqueJobs.lock_args), or all of them
+  # for a class that isn't a Sidekiq job.
+  module LockArgs
+    # mutant:disable -- `const_get` on LockArgs instead of Object finds
+    # the same constants, as LockArgs has none of its own.
+    def self.call(item)
+      klass = Object.const_get(item.fetch("class").to_s)
+      args = item.fetch("args")
+      klass.respond_to?(:robin_sidekiq_options) ? Robin::Compat::UniqueJobs.lock_args(klass, args) : args
+    end
+  end
+
+  # A job hash's lock digest: Robin's, from its class, queue and lock
+  # arguments, leaving the queue out where the job hash or its class sets
+  # unique_across_queues (as runtime locks do).
+  module LockDigest
+    # mutant:disable -- `const_get` on LockDigest instead of Object finds
+    # the same constants, as LockDigest has none of its own.
+    def self.call(item)
+      name = item.fetch("class").to_s
+      klass = Object.const_get(name)
+      options = klass.respond_to?(:robin_sidekiq_options) ? klass.robin_sidekiq_options.merge(item) : item
+      queue = options["unique_across_queues"] ? nil : item.fetch("queue", "default")
+      Robin::Unique.digest(name, queue, item.fetch("args"))
+    end
+  end
+
   # The locks, by their digests.
   class Digests
     # How many keys a SCAN looks at, as the gem's default.
@@ -83,14 +129,74 @@ module SidekiqUniqueJobs
     end
   end
 
-  # Robin takes the locks itself, so the gem's middleware does nothing.
+  class UniqueJobError < StandardError; end
+
+  # What a job whose twin is running raises, with on_conflict raise (on
+  # the server), so it's retried.
+  class Conflict < UniqueJobError
+    def initialize(item)
+      super("Item with the key: #{item["lock_digest"]} is already scheduled or processing")
+    end
+  end
+
+  # Releases a job's locks (a job hash, with its class, queue and
+  # arguments): the one it took as it was pushed and the one it takes
+  # while it runs. unlock releases them only while that job (its jid)
+  # holds them, delete! whatever job does.
+  module Unlockable
+    class << self
+      def unlock(item) = release(item) { |key| ["EVAL", Robin::Compat::UniqueJobs::RELEASE, 1, key, item.fetch("jid")] }
+
+      def delete!(item) = release(item) { |key| ["DEL", key] }
+
+      private
+
+      # mutant:disable -- `const_get` on Unlockable instead of Object
+      # finds the same constants, as Unlockable has none of its own.
+      def release(item)
+        config = Robin.config
+        klass = Object.const_get(item.fetch("class").to_s)
+        queue = item.fetch("queue", "default").to_s
+        keys = [Robin::Unique.lock_key(config, Robin::Unique.digest(klass.name, queue, item.fetch("args"))),
+          Robin::Compat::UniqueJobs.runtime_key(config, klass, item.merge({"class" => klass.name}), queue)]
+        config.redis { |c| keys.sum { |key| c.call(*yield(key)) } }.positive?
+      end
+    end
+  end
+
+  # Robin takes and releases the locks itself, so the gem's client
+  # middleware does nothing, and so does its server middleware in Robin's
+  # server. Under Sidekiq::Testing, where Robin's server middleware
+  # doesn't run (a test adds this to Sidekiq::Testing.server_middleware,
+  # or calls it), the server middleware releases the lock taken at push
+  # and takes the one a job holds while it runs, as Robin's server does.
   module Middleware
     class Client
       def call(*) = yield
     end
 
     class Server
-      def call(*) = yield
+      # mutant:disable -- the tests always have Sidekiq::Testing loaded,
+      # so whether it's defined can't be told apart in them.
+      def call(job, item, queue, &)
+        return yield unless defined?(Sidekiq::Testing) && Sidekiq::Testing.enabled?
+
+        run([Robin::Unique::ServerMiddleware, Robin::Compat::UniqueJobs::RuntimeLock], job, item, queue, &)
+      end
+
+      private
+
+      # mutant:disable -- neither middleware's applies? reads the job, so
+      # passing it or not is the same.
+      def run(middlewares, job, item, queue, &block)
+        middleware, *rest = middlewares
+        return yield unless middleware
+        return run(rest, job, item, queue, &block) unless middleware.applies?(job, item, queue)
+
+        instance = middleware.new
+        instance.config = Robin.config
+        instance.call(job, item, queue) { run(rest, job, item, queue, &block) }
+      end
     end
   end
 

@@ -27,6 +27,9 @@ module Sidekiq
     def redis(&) = redis_pool.with(&)
 
     def logger = config.logger
+
+    # The worker thread's id, as Robin's log lines show it.
+    def tid = Robin::JobLogger.tid
   end
   Robin::Capsule.include(CapsuleMethods)
 

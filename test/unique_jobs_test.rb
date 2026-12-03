@@ -47,6 +47,19 @@ module UniqueJobsTestJobs
 
     sidekiq_options queue: "u", lock: :until_executing, on_client_conflict: :replace
   end
+
+  # A conflict strategy an app adds, as Gumroad marks a dropped job for a
+  # trailing run: it records the jobs it's called with.
+  class Marking < SidekiqUniqueJobs::OnConflict::Strategy
+    CALLS = []
+
+    def call = CALLS << [item.fetch("args"), redis_pool]
+  end
+
+  # Not a Sidekiq job.
+  class Plain
+    def self.lock_args(args) = args.first(1)
+  end
 end
 
 class UniqueJobsTest < RobinCompatTest
@@ -176,6 +189,8 @@ class UniqueJobsTest < RobinCompatTest
     job_class { sidekiq_options lock: :until_executed, unique_across_queues: true, unique_across_workers: true }
     job_class { sidekiq_options lock: :until_executed, lock_ttl: ->(_args) { 1 } }
     job_class { sidekiq_options lock: :while_executing, on_conflict: :log, unique_across_queues: false, lock_ttl: 5 }
+    job_class { sidekiq_options lock: :while_executing, unique_across_queues: true }
+    job_class { sidekiq_options lock: :until_executed, unique_across_queues: false, unique_across_workers: false }
     job_class { sidekiq_options lock: :until_executing, on_conflict: {client: :log, server: :log} }
     job_class { sidekiq_options queue: "q" }
     warnings = @log.string.lines.map { |line| line[/sidekiq-unique-jobs' (.*)/, 1] }
@@ -184,10 +199,8 @@ class UniqueJobsTest < RobinCompatTest
       "an until_expired lock is released when the job succeeds, not when its lock_ttl ends",
       "lock :nope isn't one of sidekiq-unique-jobs' lock types, so no lock is taken",
       "server conflict strategy :replace isn't followed: a duplicate is dropped",
-      "server conflict strategy :reschedule isn't followed: a duplicate is dropped",
       "client conflict strategy :reject isn't followed: a duplicate is dropped",
-      "server conflict strategy :raise isn't followed: a duplicate is dropped",
-      "unique_across_queues isn't followed: jobs are unique by class, queue and arguments",
+      "unique_across_queues isn't followed for a lock taken at push: those are by class, queue and arguments",
       "unique_across_workers isn't followed: jobs are unique by class, queue and arguments",
       "a lock_ttl Proc isn't followed: the lock lasts 30 days"
     ], warnings
@@ -363,6 +376,7 @@ class UniqueJobsTest < RobinCompatTest
 
     assert_equal key("robin:uniquejobs:#{Digest::SHA256.hexdigest(JSON.generate([Running.name, "u", [1]]))}:run"), key
     result = lock.call(Running.new, payload, "u") do
+      assert_equal "j1", redis("GET", key)
       assert_in_delta 30_000, redis("PTTL", key), 1_000
       assert_nil(lock.call(Running.new, payload([1], "j2"), "u") { ran << :twin })
       lock.call(Running.new, payload([2], "j3"), "u") { ran << :other }
@@ -384,6 +398,23 @@ class UniqueJobsTest < RobinCompatTest
 
     assert_equal "j9", redis("GET", key)
     runtime_lock.call(Running.new, payload.except("lock_ttl"), "v") { assert_in_delta 3_600_000, redis("PTTL", Robin::Compat::UniqueJobs.runtime_key(config, Running, payload, "v")), 1_000 }
+  end
+
+  # With unique_across_queues, a runtime lock covers its job's twins in
+  # every queue, as Gumroad's receipt jobs' does.
+  def test_a_runtime_lock_across_queues
+    across = payload.merge("unique_across_queues" => true)
+    ran = []
+    runtime_lock.call(Running.new, across, "u") do
+      runtime_lock.call(Running.new, across.merge("jid" => "j2"), "v") { ran << :twin }
+      runtime_lock.call(Running.new, payload([1], "j3"), "v") { ran << :per_queue }
+    end
+
+    assert_equal [:per_queue], ran
+    assert_equal Robin::Compat::UniqueJobs.runtime_key(config, Running, across, "u"), Robin::Compat::UniqueJobs.runtime_key(config, Running, across, "v")
+    per_queue = payload.merge("unique_across_queues" => false)
+
+    refute_equal Robin::Compat::UniqueJobs.runtime_key(config, Running, per_queue, "u"), Robin::Compat::UniqueJobs.runtime_key(config, Running, per_queue, "v")
   end
 
   def test_runtime_locks_are_for_runtime_lock_types_while_enabled
@@ -412,7 +443,7 @@ class UniqueJobsTest < RobinCompatTest
     assert_raises(NoMethodError) { seen.reaper(1) }
     assert_raises(NoMethodError) { seen.send(:reaper=) }
     assert_equal :pushed, SidekiqUniqueJobs::Middleware::Client.new.call(1, 2, 3, 4) { :pushed }
-    assert_equal :ran, SidekiqUniqueJobs::Middleware::Server.new.call(1, 2, 3) { :ran }
+    assert_equal :ran, SidekiqUniqueJobs::Middleware::Server.new.call(nil, {}, "q") { :ran }
     assert_nil SidekiqUniqueJobs::Server.configure(config)
     assert_false require("sidekiq_unique_jobs"), "sidekiq-unique-jobs loads it"
   end
@@ -463,5 +494,169 @@ class UniqueJobsTest < RobinCompatTest
     load File.expand_path("../lib/sidekiq_unique_jobs/web.rb", __dir__)
 
     assert_includes @log.string, "sidekiq_unique_jobs/web: Robin's dashboard doesn't show unique job locks"
+  end
+
+  def with_marking
+    Marking::CALLS.clear
+    SidekiqUniqueJobs.config.add_strategy("mark", Marking)
+    yield
+  ensure
+    Marking::CALLS.clear
+    %i[Marked Own].each { |name| UniqueJobsTestJobs.send(:remove_const, name) if UniqueJobsTestJobs.const_defined?(name, false) }
+  end
+
+  # A job class named +name+ (Robin's digests name a job's class), with
+  # +options+.
+  def named_job(name, **options)
+    UniqueJobsTestJobs.const_set(name, Class.new { include Sidekiq::Job }).tap { |klass| klass.sidekiq_options(**options) }
+  end
+
+  # A push dropped because another job holds its lock calls the strategy
+  # an app added and named, as sidekiq-unique-jobs does.
+  def test_a_strategy_an_app_adds_is_called_for_a_dropped_push
+    with_marking do
+      marked = named_job(:Marked, queue: "u", lock: :until_executing, on_conflict: :mark)
+      2.times { marked.perform_async(1) }
+      marked.perform_async(2)
+      UntilExecuted.perform_async(1)
+      UntilExecuted.perform_async(1)
+
+      assert_equal [[[1], nil]], Marking::CALLS
+      assert_equal 3, queued.size
+      refute_match(/WARN/, @log.string)
+    end
+  end
+
+  # Only a push its lock dropped: not one with Robin's own unique_for,
+  # one pushed while locks are off, nor one a later middleware stopped.
+  def test_a_strategy_is_called_only_for_a_push_its_lock_dropped
+    with_marking do
+      own = named_job(:Own, queue: "u", on_conflict: "mark", unique_for: 60)
+      2.times { own.perform_async(1) }
+      marked = named_job(:Marked, queue: "u", lock: :until_executing, on_conflict: "mark")
+      SidekiqUniqueJobs.config.enabled = false
+      2.times { marked.perform_async(1) }
+
+      assert_equal 3, queued.size
+      config.client_middleware { |chain| chain.add(Class.new { def call(*) = nil }) }
+      2.times { marked.perform_async(1) }
+      SidekiqUniqueJobs.config.enabled = true
+      2.times { marked.perform_async(2) }
+
+      assert_empty Marking::CALLS
+      assert_equal 3, queued.size
+      refute_match(/WARN/, @log.string)
+    end
+  end
+
+  def test_a_strategy_is_called_for_a_job_whose_twin_is_running
+    with_marking do
+      marked = payload.merge("on_conflict" => {"server" => "mark"})
+      runtime_lock.call(Running.new, marked, "u") do
+        runtime_lock.call(Running.new, marked.merge("jid" => "j2"), "u") { flunk }
+      end
+
+      assert_equal [[[1], nil]], Marking::CALLS
+    end
+  end
+
+  def test_strategies_an_app_adds
+    strategies = SidekiqUniqueJobs.config.strategies
+
+    assert_empty strategies
+    assert_predicate strategies, :frozen?
+    SidekiqUniqueJobs.config.add_strategy("mark", Marking)
+    SidekiqUniqueJobs.config.add_strategy(:other, Object)
+
+    assert_equal({mark: Marking, other: Object}, SidekiqUniqueJobs.config.strategies)
+    assert_predicate SidekiqUniqueJobs.config.strategies, :frozen?
+    assert_empty strategies
+    assert_same Marking, Robin::Compat::UniqueJobs.strategy({"on_conflict" => "mark"}, "client")
+    assert_nil Robin::Compat::UniqueJobs.strategy({"on_conflict" => "log"}, "client")
+    assert_nil Robin::Compat::UniqueJobs.strategy({}, "server")
+  end
+
+  def test_the_strategy_base
+    strategy = SidekiqUniqueJobs::OnConflict::Strategy.new({"args" => [1]})
+
+    assert_equal [{"args" => [1]}, nil], [strategy.item, strategy.redis_pool]
+    assert_equal :pool, SidekiqUniqueJobs::OnConflict::Strategy.new({}, :pool).redis_pool
+    assert_false strategy.replace?
+    error = assert_raises(NotImplementedError) { strategy.call }
+    assert_equal "needs to be implemented in child class", error.message
+  end
+
+  def test_lock_args_and_lock_digest_of_a_job_hash
+    item = {"class" => ByLockArgs.name, "queue" => "u", "args" => [1, 2]}
+
+    assert_equal [1], SidekiqUniqueJobs::LockArgs.call(item)
+    assert_equal [1, 2], SidekiqUniqueJobs::LockArgs.call(item.merge("class" => Plain.name))
+    assert_equal [1, 2], SidekiqUniqueJobs::LockArgs.call(item.merge("class" => UntilExecuted))
+    digest = SidekiqUniqueJobs::LockDigest.call(item)
+
+    assert_equal Robin::Unique.digest(ByLockArgs.name, "u", [1]), digest
+    assert_equal digest, SidekiqUniqueJobs::LockDigest.call(item.merge("args" => [1, 3]))
+    refute_equal digest, SidekiqUniqueJobs::LockDigest.call(item.merge("args" => [2, 2]))
+    assert_equal Robin::Unique.digest(ByLockArgs.name, "default", [1]), SidekiqUniqueJobs::LockDigest.call(item.except("queue"))
+    assert_equal Robin::Unique.digest(ByLockArgs.name, "u", [1]), SidekiqUniqueJobs::LockDigest.call(item.merge("class" => ByLockArgs))
+    assert_equal Robin::Unique.digest(ByLockArgs.name, nil, [1]), SidekiqUniqueJobs::LockDigest.call(item.merge("unique_across_queues" => true))
+    assert_equal Robin::Unique.digest(Plain.name, nil, [1, 2]), SidekiqUniqueJobs::LockDigest.call(item.merge("class" => Plain.name, "unique_across_queues" => true))
+    assert_equal Robin::Unique.digest(Plain.name, "u", [1, 2]), SidekiqUniqueJobs::LockDigest.call(item.merge("class" => Plain.name))
+    across = job_class { sidekiq_options lock: :while_executing, unique_across_queues: true }
+    UniqueJobsTestJobs.const_set(:Across, across)
+
+    assert_equal Robin::Unique.digest("UniqueJobsTestJobs::Across", nil, [1]),
+      SidekiqUniqueJobs::LockDigest.call({"class" => "UniqueJobsTestJobs::Across", "queue" => "u", "args" => [1]})
+  ensure
+    UniqueJobsTestJobs.send(:remove_const, :Across) if UniqueJobsTestJobs.const_defined?(:Across, false)
+  end
+
+  # With on_conflict server: :raise, a job whose twin is running raises
+  # (and is retried), and with :reschedule it's pushed again in 5 seconds
+  # on its queue, as sidekiq-unique-jobs does.
+  def test_a_runtime_lock_raises_or_reschedules_a_twin
+    key = Robin::Compat::UniqueJobs.runtime_key(config, Running, payload, "u")
+    error = runtime_lock.call(Running.new, payload, "u") do
+      assert_raises(SidekiqUniqueJobs::Conflict) { runtime_lock.call(Running.new, payload([1], "j2").merge("on_conflict" => {"server" => "raise"}), "u") { flunk } }
+    end
+
+    assert_equal "Item with the key: #{key} is already scheduled or processing", error.message
+    assert_kind_of SidekiqUniqueJobs::UniqueJobError, error
+    assert_kind_of StandardError, error
+    assert_equal "Item with the key:  is already scheduled or processing", SidekiqUniqueJobs::Conflict.new({}).message
+    rescheduled = payload([1], "j3").merge("on_server_conflict" => :reschedule)
+    across = {"unique_across_queues" => true}
+    result = runtime_lock.call(Running.new, payload.merge(across), "u") { runtime_lock.call(Running.new, rescheduled.merge(across), "v") { flunk } }
+
+    assert_nil result
+    job, at = redis("ZRANGE", key("schedule"), 0, -1, "WITHSCORES")
+
+    assert_equal [Running.name, "v", [1]], JSON.parse(job).values_at("class", "queue", "args")
+    assert_in_delta Time.now.to_f + 5, Float(at), 2
+    assert_includes @log.string, "rescheduled #{Running} jid=j3: a job with the same lock is running (sidekiq-unique-jobs' while_executing)"
+    refute_includes @log.string, "dropped"
+  end
+
+  # Unlockable releases a job's locks: unlock only while that job holds
+  # them, delete! whichever job does.
+  def test_unlockable_releases_a_jobs_locks
+    UntilExecuted.perform_async(1)
+    item = {"class" => UntilExecuted.name, "queue" => "u", "args" => [1], "jid" => "other"}
+    run_key = Robin::Compat::UniqueJobs.runtime_key(config, UntilExecuted, item, "u")
+    redis("SET", run_key, "other")
+
+    assert_true SidekiqUniqueJobs::Unlockable.unlock(item)
+    assert_equal 0, redis("EXISTS", run_key)
+    assert_equal 1, redis("KEYS", key("robin:unique:*")).size
+    assert_false SidekiqUniqueJobs::Unlockable.unlock(item)
+    assert_true SidekiqUniqueJobs::Unlockable.delete!(item.except("jid").merge("class" => UntilExecuted))
+    assert_empty redis("KEYS", key("robin:unique:*"))
+    assert_false SidekiqUniqueJobs::Unlockable.delete!(item)
+    ByLockArgs.perform_async(1, 2)
+
+    assert_true SidekiqUniqueJobs::Unlockable.delete!({"class" => ByLockArgs.name, "queue" => "u", "args" => [1, 3]})
+    UntilExecuting.perform_async(1)
+
+    assert_false SidekiqUniqueJobs::Unlockable.delete!({"class" => UntilExecuting.name, "args" => [1]}), "another queue"
   end
 end

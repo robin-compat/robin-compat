@@ -8,11 +8,9 @@ require "robin/compat/unique_jobs"
 # classes, configuration, tests, API calls) and run on Robin, which works
 # on Sidekiq's Redis data where it is: no prefix on the keys a job's life
 # runs through, the same job fields and units, the same process records.
+require "sidekiq/version"
+
 module Sidekiq
-  # The Sidekiq version whose interface this matches, and its major
-  # version, which gems and apps check (Sidekiq::MAJOR >= 8, say).
-  VERSION = "8.1.0"
-  MAJOR = 8
   NAME = "Sidekiq"
 
   Shutdown = Robin::Shutdown
@@ -214,6 +212,10 @@ module Sidekiq
   ].freeze
   API.each { |name| autoload name, "sidekiq/api" }
 
+  # Sidekiq's scheduled-job enqueuer and poller (see sidekiq/scheduled.rb),
+  # loaded when they're used, as Sidekiq's server and API load them.
+  autoload :Scheduled, "sidekiq/scheduled"
+
   # sidekiq-cron's interface (see sidekiq/cron.rb), loaded when it's used.
   autoload :Cron, "sidekiq/cron"
 
@@ -224,6 +226,7 @@ module Sidekiq
   # gitlab-sidekiq-fetcher's (see sidekiq/reliable_fetch.rb), loaded when
   # it's used, as the gem required it.
   %i[BaseReliableFetch ReliableFetch SemiReliableFetch].each { |name| autoload name, "sidekiq/reliable_fetch" }
+  autoload :InterruptionsExhausted, "sidekiq/interruptions_exhausted"
 
   # A server runs sidekiq-cron's jobs (Cron.boot) if the app uses
   # Sidekiq::Cron, has its schedule file or has its jobs in Redis.
@@ -246,6 +249,11 @@ module Sidekiq
   # it's used: Sidekiq::Scheduler, SidekiqScheduler, or these methods.
   autoload :Scheduler, "sidekiq/scheduler"
   ::Object.autoload :SidekiqScheduler, "sidekiq-scheduler"
+
+  # sidekiq-unique-jobs' interface (see sidekiq_unique_jobs.rb), loaded
+  # when it's used: by an app, or as a job whose twin is running raises
+  # its SidekiqUniqueJobs::Conflict.
+  ::Object.autoload :SidekiqUniqueJobs, "sidekiq_unique_jobs"
 
   # Sidekiq.schedule= and the rest, until sidekiq-scheduler.rb (loaded by
   # the first call) gives Sidekiq the real ones.

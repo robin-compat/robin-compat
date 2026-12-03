@@ -14,7 +14,7 @@ module Sidekiq
       average_scheduled_poll_interval: :poll_interval, poll_interval_average: :poll_interval,
       backtrace_cleaner: :backtrace_cleaner, max_iteration_runtime: :max_iteration_runtime,
       labels: :labels, tag: :tag, environment: :environment, queues: :queues,
-      error_handlers: :error_handlers, death_handlers: :death_handlers
+      error_handlers: :error_handlers, death_handlers: :death_handlers, lifecycle_events: :lifecycle
     }.freeze
 
     # Redis options Sidekiq takes that Robin names differently (or, like
@@ -50,6 +50,15 @@ module Sidekiq
       self.queue_filter = klass && FetchFilter.for(klass, robin)
     end
 
+    # config[:job_logger]: Robin's server logs each job itself, so a job
+    # logger of the app's own isn't used, which is logged.
+    def warn_job_logger(klass)
+      return if klass.nil? || klass.name == "Sidekiq::JobLogger"
+
+      logger.warn("config[:job_logger] = #{klass} isn't used: Robin logs each job itself")
+    end
+    private :warn_job_logger
+
     # -- Sidekiq's hash access -----------------------------------------------
 
     def [](key)
@@ -63,6 +72,7 @@ module Sidekiq
         public_send(:"#{setting}=", value)
       else
         self.fetch_class = value if key == :fetch_class
+        warn_job_logger(value) if key == :job_logger
         @extra[key] = value
       end
     end

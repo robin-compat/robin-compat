@@ -94,6 +94,15 @@ class ConfigTest < RobinCompatTest
     assert_equal 3, config.default_capsule.concurrency
   end
 
+  # config[:lifecycle_events] is Robin's, by event, as Gumroad's specs
+  # run its startup blocks.
+  def test_lifecycle_events
+    sidekiq.on(:startup) { :started }
+
+    assert_same config.lifecycle, sidekiq[:lifecycle_events]
+    assert_equal :started, sidekiq[:lifecycle_events][:startup].last.call
+  end
+
   def test_redis_options_are_translated
     sidekiq.redis = {url: "redis://h:1/2", size: 9, network_timeout: 4, driver: :hiredis, reconnect_attempts: 2,
                      reconnect_delay: 1, reconnect_delay_max: 5, role: :master, protocol: 3, id: "x", pool_timeout: 7,

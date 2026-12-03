@@ -97,6 +97,14 @@ keeps working as written:
   `ProcessSet`, `Workers`
 - `Sidekiq::Deploy.mark!` (`require "sidekiq/deploy"`): the dashboard's
   metrics charts show each deploy
+- `Sidekiq::Scheduled::Enq#enqueue_jobs` (`require "sidekiq/scheduled"`),
+  which moves the jobs due by `Time.now` onto their queues, as tests that
+  promote due retries call it. Robin's server moves due jobs itself, so
+  `Sidekiq::Scheduled::Poller` is there to build on, not to run
+- `Sidekiq::JobLogger` (`require "sidekiq/job_logger"`), to subclass or
+  call, `Sidekiq::RedisConnection.create`, `Sidekiq::Middleware::Chain.new`,
+  and `require "sidekiq/version"`, as gems and apps build on them. Robin's
+  server logs each job itself, so it doesn't use `config[:job_logger]`
 - `mount Sidekiq::Web => "/sidekiq"`, with `Sidekiq::Web.use` middleware
   (basic auth, say) and Enterprise's `Sidekiq::Web.authorize`
 - `Thread.current[:sidekiq_capsule]` in jobs, and
@@ -122,7 +130,9 @@ keeps working as written:
   Robin's unique jobs. `until_executed` and `until_executing` locks are
   taken as a job is pushed and released when it succeeds or starts.
   `while_executing` drops a job whose twin (same class, queue and lock
-  arguments) is running, and `until_and_while_executing` does both.
+  arguments, or the same class and lock arguments in any queue with
+  `unique_across_queues`) is running, and `until_and_while_executing`
+  does both.
   `lock_ttl` (or `SidekiqUniqueJobs.config.lock_ttl`, and 30 days without
   either) caps a lock, and `lock_args_method` (or a `lock_args` class
   method) picks the arguments that count. `SidekiqUniqueJobs.configure`
@@ -131,10 +141,21 @@ keeps working as written:
   on for a block. The `:replace` strategy (`on_conflict:` or
   `on_client_conflict:`) works: a push whose lock another job holds,
   waiting in its queue, the schedule or the retries, deletes that job and
-  takes its place. `SidekiqUniqueJobs::Digests.new.delete_by_pattern`
-  deletes locks. What isn't followed is logged as a class loads:
-  `until_expired` locks go when the job succeeds, and the other conflict
-  strategies drop the duplicate, as `:log` does. As with the gem, a lock
+  takes its place. A strategy of the app's own
+  (`SidekiqUniqueJobs.config.add_strategy` with a
+  `SidekiqUniqueJobs::OnConflict::Strategy` subclass) is called with each
+  job its lock drops. `SidekiqUniqueJobs::LockArgs.call` and
+  `LockDigest.call` give a job hash's lock arguments and digest, and
+  `SidekiqUniqueJobs::Digests.new.delete_by_pattern` deletes locks. What
+  isn't followed is logged as a class loads: `until_expired` locks go
+  when the job succeeds, and the gem's other conflict strategies drop the
+  duplicate, as `:log` does, except for a job whose twin is running,
+  where `:raise` raises `SidekiqUniqueJobs::Conflict` (so it's retried)
+  and `:reschedule` pushes it again in 5 seconds.
+  `SidekiqUniqueJobs::Unlockable.unlock` and `delete!` release a job's
+  locks, and under `Sidekiq::Testing`,
+  `SidekiqUniqueJobs::Middleware::Server` takes and releases them as
+  Robin's server does, for tests that run jobs through it. As with the gem, a lock
   on an Active Job class makes no job unique (each has a new `job_id`),
   and Robin's `robin_options unique_for:` does.
 - sidekiq-throttled: `include Sidekiq::Throttled::Job` and

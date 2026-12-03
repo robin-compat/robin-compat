@@ -12,6 +12,7 @@ previous = Robin::Client.interceptor
 require "sidekiq/testing"
 Robin::Client.interceptor = previous
 require "sidekiq/active_job"
+require "sidekiq-unique-jobs"
 ActiveJob::Base.logger = Logger.new(nil)
 SIDEKIQ_TESTING_INTERCEPTOR = ->(payloads) { Sidekiq::Testing.intercept(payloads) }
 
@@ -41,6 +42,22 @@ module TestingTestJobs
     sidekiq_options queue: "critical"
 
     def perform(*args) = RAN << [self.class.name, jid, args, payload["queue"]]
+  end
+
+  class UntilExecutingJob
+    include Sidekiq::Job
+
+    sidekiq_options queue: "u", lock: :until_executing
+
+    def perform(*) = nil
+  end
+
+  class RunningJob
+    include Sidekiq::Job
+
+    sidekiq_options queue: "u", lock: :while_executing, on_conflict: {server: :raise}
+
+    def perform(*) = nil
   end
 
   class OtherJob
@@ -82,6 +99,7 @@ class TestingTest < RobinCompatTest
   cover "Sidekiq::Job.clear_all"
   cover "Sidekiq::Job.drain_all"
   cover "Sidekiq::ActiveJob::WrapperTesting*"
+  cover "SidekiqUniqueJobs::Middleware*"
 
   include TestingTestJobs
 
@@ -92,6 +110,9 @@ class TestingTest < RobinCompatTest
     Robin::Client.interceptor = SIDEKIQ_TESTING_INTERCEPTOR
     Sidekiq::Testing.fake!
     Sidekiq::Job.clear_all
+    # sidekiq-unique-jobs' settings as they start (another test may have
+    # turned locks off).
+    Robin::Compat::UniqueJobs.instance_variable_set(:@config, nil)
     RAN.clear
     CALLS.clear
   end
@@ -561,5 +582,58 @@ class TestingTest < RobinCompatTest
     assert_same payloads, Sidekiq::Testing.intercept(payloads)
     Sidekiq::Testing.inline! { assert_same payloads, Sidekiq::Testing.intercept(payloads) }
     assert_equal 1, RAN.size
+  end
+
+  def unique_server(job_class, item, &) = SidekiqUniqueJobs::Middleware::Server.new.call(job_class.new, item, item.fetch("queue"), &)
+
+  # Under Sidekiq::Testing, sidekiq-unique-jobs' server middleware
+  # releases a job's lock as Robin's server would (until_executing: as it
+  # starts), as apps' tests run it.
+  def test_unique_server_middleware_releases_a_lock_under_testing
+    2.times { UntilExecutingJob.perform_async(1) }
+    item = UntilExecutingJob.jobs.sole
+
+    assert_equal :ran, unique_server(UntilExecutingJob, item) { :ran }
+    UntilExecutingJob.perform_async(1)
+
+    assert_equal 2, UntilExecutingJob.jobs.size
+  end
+
+  # And takes the lock a job holds while it runs: its twin raises with
+  # on_conflict server: :raise.
+  def test_unique_server_middleware_takes_the_runtime_lock_under_testing
+    RunningJob.perform_async(1)
+    RunningJob.set(queue: "u").perform_async(1)
+    first, second = RunningJob.jobs
+    error = unique_server(RunningJob, first) do
+      assert_raises(SidekiqUniqueJobs::Conflict) { unique_server(RunningJob, second) { flunk } }
+    end
+
+    assert_match(/\AItem with the key: .+:run is already scheduled or processing\z/, error.message)
+    assert_equal :again, unique_server(RunningJob, second) { :again }
+  end
+
+  # A job without a runtime lock takes none: its twin runs too. And the
+  # client middleware only pushes, as Robin's client takes the locks.
+  def test_unique_middleware_takes_only_the_locks_a_job_has
+    item = {"class" => UntilExecutingJob.name, "queue" => "u", "args" => [1], "jid" => "a", "lock" => "until_executing"}
+    ran = unique_server(UntilExecutingJob, item) { unique_server(UntilExecutingJob, item.merge("jid" => "b")) { :twin } }
+
+    assert_equal :twin, ran
+    assert_equal :pushed, SidekiqUniqueJobs::Middleware::Client.new.call(UntilExecutingJob, item, "u", nil) { :pushed }
+  end
+
+  # Outside Sidekiq::Testing, Robin's server takes and releases the locks,
+  # so the middleware only runs the job.
+  def test_unique_server_middleware_only_runs_the_job_otherwise
+    UntilExecutingJob.perform_async(1)
+    item = UntilExecutingJob.jobs.sole
+    Sidekiq::Testing.disable!
+
+    assert_equal :ran, unique_server(UntilExecutingJob, item) { :ran }
+    Sidekiq::Testing.fake!
+    UntilExecutingJob.perform_async(1)
+
+    assert_equal 1, UntilExecutingJob.jobs.size
   end
 end

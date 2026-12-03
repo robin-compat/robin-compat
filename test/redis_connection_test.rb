@@ -49,6 +49,42 @@ class RedisConnectionTest < RobinCompatTest
     assert_instance_of Sidekiq::RedisConnection::Pool, Sidekiq.redis_pool
   end
 
+  # Sidekiq's commands go through RedisClientAdapter::CompatMethods, so a
+  # module an app prepends to it sees them, as GitLab's checks do.
+  def test_commands_go_through_compat_methods
+    seen = []
+    watcher = Module.new do
+      define_method(:set) { |*args, **kwargs| (seen << [:set, args]) && super(*args, **kwargs) }
+      define_method(:method_missing) { |name, *args, **kwargs| (seen << [name, args]) && super(name, *args, **kwargs) }
+    end
+    Sidekiq::RedisClientAdapter::CompatMethods.prepend(watcher)
+    Sidekiq.redis do |conn|
+      assert_equal "OK", conn.set(key("cm"), "1")
+      assert_equal "1", conn.get(key("cm"))
+      assert_equal 1, conn.hset(key("h"), "f", "v")
+      assert_equal "v", conn.hget(key("h"), "f")
+      assert_equal "OK", conn.setex(key("cm2"), 10, "2")
+      assert_respond_to conn, :anything
+    end
+
+    assert_equal [[:set, [key("cm"), "1"]], [:setex, [key("cm2"), 10, "2"]]], seen
+    assert_includes Sidekiq::RedisClientAdapter::CompatMethods::USED_COMMANDS, "zadd"
+    assert_predicate Sidekiq::RedisClientAdapter::CompatMethods::USED_COMMANDS, :frozen?
+  ensure
+    # (It stays prepended, with no methods left.)
+    watcher.instance_methods.each { |name| watcher.send(:remove_method, name) }
+  end
+
+  # A connection's config, as redis-client's tells where it goes.
+  def test_a_connections_config
+    settings = Sidekiq.redis(&:config)
+    url = URI(REDIS_URL)
+
+    assert_equal [url.host, url.port, nil, Integer(url.path.delete_prefix("/")), nil, false],
+      settings.to_h.values_at(:host, :port, :path, :db, :username, :ssl)
+    assert_false settings.ssl?
+  end
+
   def test_new_redis_options_get_a_new_pool_of_redis_rb_clients
     Sidekiq.compatible_with = "6.5"
     sidekiq = Sidekiq.default_configuration
@@ -493,5 +529,20 @@ class RedisConnectionTest < RobinCompatTest
     end
     assert_raises(ArgumentError) { Sidekiq::RedisConnection.translating { raise ArgumentError } }
     assert_equal :ok, Sidekiq::RedisConnection.translating { :ok }
+  end
+
+  # Sidekiq::RedisConnection.create makes a pool with Sidekiq's redis
+  # options, as GitLab makes one per Redis shard.
+  def test_create
+    pool = Sidekiq::RedisConnection.create("url" => REDIS_URL, :size => 3, :pool_timeout => 2, "pool_name" => "shard", :logger => Logger.new(nil))
+
+    assert_instance_of Sidekiq::RedisConnection::Pool, pool
+    assert_equal 3, pool.size
+    assert_equal "PONG", pool.with { |conn| conn.call("PING") }
+    assert_instance_of Robin::Redis::Pool, pool.pool
+    refute_same Robin.config.redis_pool, pool.pool
+    assert_equal 5, Sidekiq::RedisConnection.create(url: REDIS_URL).size
+    # (Made without connecting.)
+    assert_equal 5, Sidekiq::RedisConnection.create.size
   end
 end

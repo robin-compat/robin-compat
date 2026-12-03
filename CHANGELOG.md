@@ -14,9 +14,55 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for the transaction to commit (on Robin's transactional push, from
   Rails 7.2), with its jid at once. GOV.UK's Whitehall pushes jobs this
   way.
+- `require "sidekiq/scheduled"`: `Sidekiq::Scheduled::Enq#enqueue_jobs`
+  moves the jobs due by `Time.now` onto their queues, and `Poller` and
+  `config[:scheduled_enq]` are there for apps that build on them.
+  Gumroad's and GitLab's tests use them.
+- sidekiq-unique-jobs' conflict strategies of an app's own
+  (`SidekiqUniqueJobs.config.add_strategy` and `strategies`, and
+  `SidekiqUniqueJobs::OnConflict::Strategy`), called with each job a
+  lock drops, as Gumroad marks a job for a trailing run, and
+  `SidekiqUniqueJobs::LockArgs.call` and `LockDigest.call`.
+- `unique_across_queues` for a lock taken while a job runs
+  (`while_executing`): a job whose twin is running in any queue is
+  dropped. Gumroad's receipt jobs lock this way.
 - The `middlewares` and `custom` redis options, which redis-client
   takes, are taken and left out, as Robin reconnects and retries a
   server that's loading its data itself. Lago passes them.
+- sidekiq-unique-jobs' `:raise` and `:reschedule` conflict strategies
+  for a job whose twin is running (`on_conflict:` or
+  `on_server_conflict:`): it raises `SidekiqUniqueJobs::Conflict`, so
+  it's retried, or it's pushed again in 5 seconds. They dropped it.
+  Gumroad's reminder jobs raise and its Stripe sync reschedules.
+- `SidekiqUniqueJobs::Unlockable.unlock` and `delete!`, which release a
+  job's locks. Gumroad frees a stuck import's lock this way.
+- Under `Sidekiq::Testing`, `SidekiqUniqueJobs::Middleware::Server`
+  releases a job's lock and takes the one it holds while it runs, as
+  Robin's server does, so apps' tests that run jobs through it see the
+  locks. (Elsewhere it only runs the job, as before.)
+- `SidekiqUniqueJobs` and `Sidekiq::Scheduled` load when they're used,
+  as GitLab prepends to `Sidekiq::Scheduled::Poller` without requiring
+  it.
+- `Sidekiq::JobLogger`, which GitLab's structured logger subclasses.
+  Robin's server logs each job itself, so it doesn't use
+  `config[:job_logger]`, which is logged.
+- `Sidekiq::RedisConnection.create`, which makes a pool with Sidekiq's
+  redis options, as GitLab makes one per Redis shard, and
+  `Sidekiq::Middleware::Chain.new` on its own (with a config or none,
+  yielding the chain), as labkit builds one.
+- `require "sidekiq/version"` and `require "sidekiq/cron/version"` on
+  their own, and `Sidekiq::RedisClientAdapter::CompatMethods`, which the
+  connections `Sidekiq.redis` yields include, so a module prepended to it
+  sees their commands. GitLab checks every command this way.
+- gitlab-sidekiq-fetcher's `Sidekiq::InterruptionsExhausted`: a job
+  class's `sidekiq_interruptions_exhausted` block is called for a job
+  Robin gave up on after its process died while running it too many
+  times.
+- `Sidekiq::Capsule#tid`, the worker thread's id, which GitLab logs.
+- A connection's `config` with no arguments tells where it goes (`db`,
+  `host`, `port` and the rest), as redis-client's does, and
+  `config[:lifecycle_events]` gives the lifecycle blocks by event.
+  Gumroad's specs read both.
 - `require "sidekiq_unique_jobs/testing"`, which turns on Sidekiq's fake
   mode and loads sidekiq-unique-jobs' `have_valid_sidekiq_options` RSpec
   matcher.

@@ -31,7 +31,11 @@ module Robin
       # The conflict strategies robin-compat follows, for a push whose lock
       # another job holds (client) and a job whose twin is running
       # (server).
-      FOLLOWED = {"client" => %w[log replace], "server" => %w[log]}.freeze
+      FOLLOWED = {"client" => %w[log replace], "server" => %w[log raise reschedule]}.freeze
+
+      # How long sidekiq-unique-jobs' reschedule strategy waits to push a
+      # job whose twin is running again (seconds).
+      RESCHEDULE_IN = 5
 
       # How long a lock lasts without a lock_ttl (sidekiq-unique-jobs' never
       # expire on their own; Robin's always do).
@@ -58,9 +62,19 @@ module Robin
       class Config
         attr_accessor :enabled, :lock_ttl
 
+        # The conflict strategies an app added (add_strategy), by name.
+        attr_reader :strategies
+
         def initialize
           @enabled = true
+          @strategies = {}.freeze
           @other = {}
+        end
+
+        # Adds a conflict strategy (a SidekiqUniqueJobs::OnConflict::Strategy
+        # subclass) that on_conflict can name.
+        def add_strategy(name, klass)
+          @strategies = @strategies.merge({name.to_sym => klass}).freeze
         end
 
         def method_missing(name, *args)
@@ -145,6 +159,17 @@ module Robin
         # lock (sidekiq-unique-jobs' replace strategy)?
         def replace?(options) = conflicts(options).fetch("client").to_s == "replace"
 
+        # The strategy an app added that +payload+'s job names for a
+        # conflict on +side+ ("client" or "server"), if any.
+        def strategy(payload, side)
+          name = conflicts(payload).fetch(side)
+          config.strategies[name.to_sym] if name
+        end
+
+        # Calls the strategy an app added for a conflict on +side+ (see
+        # #strategy) with the job dropped, as sidekiq-unique-jobs does.
+        def conflict(payload, side) = strategy(payload, side)&.new(payload)&.call
+
         # Warns, on +klass+'s definition, about lock options robin-compat
         # doesn't follow as sidekiq-unique-jobs does.
         def check(klass, options)
@@ -155,13 +180,12 @@ module Robin
           problems << "lock #{lock.inspect} isn't one of sidekiq-unique-jobs' lock types, so no lock is taken" unless lock_type?(lock)
           problems << "an until_expired lock is released when the job succeeds, not when its lock_ttl ends" if lock.to_s == "until_expired"
           conflicts(options).each do |side, strategy|
-            next if strategy.nil? || FOLLOWED.fetch(side).include?(strategy.to_s)
+            next if strategy.nil? || FOLLOWED.fetch(side).include?(strategy.to_s) || config.strategies.key?(strategy.to_sym)
 
             problems << "#{side} conflict strategy #{strategy.inspect} isn't followed: a duplicate is dropped"
           end
-          %w[unique_across_queues unique_across_workers].each do |across|
-            problems << "#{across} isn't followed: jobs are unique by class, queue and arguments" if options[across]
-          end
+          problems << "unique_across_queues isn't followed for a lock taken at push: those are by class, queue and arguments" if options["unique_across_queues"] && RELEASES.key?(lock.to_s)
+          problems << "unique_across_workers isn't followed: jobs are unique by class, queue and arguments" if options["unique_across_workers"]
           problems << "a lock_ttl Proc isn't followed: the lock lasts 30 days" if options["lock_ttl"].instance_of?(Proc)
           problems.each { |problem| Robin.logger.warn("#{klass}: sidekiq-unique-jobs' #{problem}") }
         end
@@ -175,8 +199,11 @@ module Robin
             "and neither does robin-compat; robin_options unique_for: does")
         end
 
-        # The key of the runtime lock of a job of +klass+ with +payload+.
+        # The key of the runtime lock of a job of +klass+ with +payload+:
+        # by its class, queue (unless unique_across_queues) and lock
+        # arguments.
         def runtime_key(config, klass, payload, queue)
+          queue = nil if payload["unique_across_queues"]
           digest = Digest::SHA256.hexdigest(Robin.dump_json([payload.fetch("class"), queue, lock_args(klass, payload.fetch("args"))]))
           config.key("uniquejobs", digest, "run")
         end
@@ -216,6 +243,20 @@ module Robin
       end
       Unique::ClientMiddleware.prepend(Replace)
 
+      # Calls the conflict strategy an app added (see UniqueJobs.conflict)
+      # for a push that's dropped because another job holds its
+      # sidekiq-unique-jobs lock: one that would have taken a lock and
+      # still would (one that took it has a unique_digest, so isn't
+      # lockable? any more).
+      module Conflict
+        def call(job_class, payload, queue, redis)
+          result = super
+          UniqueJobs.conflict(payload, "client") if payload.key?("lock") && Unique.lockable?(payload)
+          result
+        end
+      end
+      Unique::ClientMiddleware.prepend(Conflict)
+
       # The lock a while_executing (or until_and_while_executing) job takes
       # as it runs: a job whose twin (same class, queue and lock arguments)
       # is running is dropped, as sidekiq-unique-jobs drops it.
@@ -229,16 +270,33 @@ module Robin
           key = UniqueJobs.runtime_key(config, job.class, payload, queue)
           jid = payload.fetch("jid")
           ttl = UniqueJobs.ttl(payload) || RUNTIME_TTL
-          unless redis { |c| c.call("SET", key, jid, "NX", "PX", Integer(ttl * 1000)) }
-            logger.info { "dropped #{job.class} jid=#{jid}: a job with the same lock is running (sidekiq-unique-jobs' #{payload.fetch("lock")})" }
-            return
-          end
+          return conflict(job, payload, queue, key) unless redis { |c| c.call("SET", key, jid, "NX", "PX", Integer(ttl * 1000)) }
 
           begin
             yield
           ensure
             redis { |c| c.call("EVAL", RELEASE, 1, key, jid) }
           end
+        end
+
+        private
+
+        # A job whose twin is running: raised (raise, so it's retried),
+        # pushed again in RESCHEDULE_IN seconds (reschedule), or dropped,
+        # with an app's own strategy called, as sidekiq-unique-jobs does.
+        def conflict(job, payload, queue, key)
+          jid = payload.fetch("jid")
+          case UniqueJobs.conflicts(payload).fetch("server").to_s
+          when "raise"
+            raise SidekiqUniqueJobs::Conflict.new({"lock_digest" => key})
+          when "reschedule"
+            job.class.set(queue: queue).perform_in(RESCHEDULE_IN, *payload.fetch("args"))
+            logger.info { "rescheduled #{job.class} jid=#{jid}: a job with the same lock is running (sidekiq-unique-jobs' #{payload.fetch("lock")})" }
+          else
+            logger.info { "dropped #{job.class} jid=#{jid}: a job with the same lock is running (sidekiq-unique-jobs' #{payload.fetch("lock")})" }
+            UniqueJobs.conflict(payload, "server")
+          end
+          nil
         end
       end
     end

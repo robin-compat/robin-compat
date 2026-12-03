@@ -3,6 +3,35 @@
 require "redis_client"
 
 module Sidekiq
+  # Sidekiq's adapter of redis-client, of which robin-compat keeps the
+  # commands module: an app may prepend to it (GitLab checks each command
+  # this way), and Sidekiq.redis's connection includes it.
+  class RedisClientAdapter
+    module CompatMethods
+      # The commands Sidekiq calls by name.
+      USED_COMMANDS = %w[bitfield bitfield_ro del exists expire flushdb
+        get hdel hget hgetall hincrby hlen hmget hset hsetnx incr incrby
+        lindex llen lmove lpop lpush lrange lrem mget mset ping pttl
+        publish rpop rpush sadd scard script set sismember smembers
+        srem ttl type unlink zadd zcard zincrby zrange zrem
+        zremrangebyrank zremrangebyscore].freeze
+
+      USED_COMMANDS.each do |name|
+        define_method(name) { |*args, **kwargs| call(name, *args, **kwargs) }
+      end
+
+      private
+
+      # Any other command, by its name (conn.hmset(...)).
+      # mutant:disable -- a command's arrays are flattened (see
+      # RedisConnection.command), so passing +args+ splatted or not sends
+      # the same command.
+      def method_missing(name, *args, **kwargs) = call(name, *args, **kwargs)
+
+      def respond_to_missing?(*) = true
+    end
+  end
+
   # What Sidekiq.redis yields: a Robin connection that speaks the
   # redis-client interface apps use with Sidekiq.
   #
@@ -48,6 +77,15 @@ module Sidekiq
     # pool_size given, or the concurrency and 5 more in a server, and
     # otherwise RAILS_MAX_THREADS or 5. With a +namespace+, each is a
     # Redis::Namespace, as Sidekiq 6.5's were.
+    # A pool of connections with Sidekiq's redis options (size, 5
+    # without one, pool_timeout, url and the rest; pool_name and logger
+    # are left out), as Sidekiq::RedisConnection.create makes one.
+    def self.create(options = {})
+      config = Config.new
+      config.redis = {size: 5}.merge(options.transform_keys(&:to_sym).except(:pool_name, :logger))
+      Pool.new(config.robin.redis_pool)
+    end
+
     def self.redis_rb_pool(robin, env = ENV, namespace: nil)
       begin
         require "redis"
@@ -152,12 +190,30 @@ module Sidekiq
     end
 
     class Connection
+      include RedisClientAdapter::CompatMethods
+
       def initialize(conn)
         @conn = conn
       end
 
       # The Robin::Redis::Connection underneath.
       attr_reader :conn
+
+      # Where the connection goes, as redis-client's config tells it
+      # (host, port, path for a Unix socket, db, username and ssl?), or,
+      # given arguments, Redis's CONFIG command.
+      Settings = Data.define(:host, :port, :path, :db, :username, :ssl) do
+        alias_method :ssl?, :ssl
+      end
+
+      # mutant:disable -- a command's arrays are flattened (see
+      # RedisConnection.command), so passing +args+ splatted or not sends
+      # the same command.
+      def config(*args)
+        return call("CONFIG", *args) unless args.empty?
+
+        Settings.new(**@conn.options.slice(*Settings.members))
+      end
 
       def call(*args, **kwargs)
         command = RedisConnection.command(args, kwargs)
@@ -215,10 +271,6 @@ module Sidekiq
       def close = @conn.close
 
       def connected? = true
-
-      def method_missing(name, *args, **kwargs) = call(name.to_s, *args, **kwargs)
-
-      def respond_to_missing?(*) = true
 
       private
 

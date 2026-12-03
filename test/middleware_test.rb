@@ -26,6 +26,34 @@ class MiddlewareChainTest < RobinCompatTest
 
   def chain = @chain ||= Sidekiq::Middleware::Chain.new(Robin::Middleware::Chain.new(config))
 
+  # Sidekiq's Chain.new takes a config, or nothing, and yields the chain,
+  # as labkit builds its own: a chain of its own on that config's Robin
+  # config, or Robin's.
+  def test_a_chain_of_its_own
+    built = Sidekiq::Middleware::Chain.new { |c| c.add(A) }
+    sidekiq = Sidekiq::Config.new(config)
+    other = Robin::Config.new
+
+    assert_equal [A], built.map(&:klass)
+    assert_same Robin.config, built.__getobj__.instance_variable_get(:@config)
+    assert_same Robin.config, Sidekiq::Middleware::Chain.new(Sidekiq).__getobj__.instance_variable_get(:@config)
+    assert_same config, Sidekiq::Middleware::Chain.new(sidekiq).__getobj__.instance_variable_get(:@config)
+    assert_same other, Sidekiq::Middleware::Chain.new(other).__getobj__.instance_variable_get(:@config)
+    assert_same other, Sidekiq::Middleware::Chain.new(Sidekiq::Config.new(other)).__getobj__.instance_variable_get(:@config)
+    own_config = Class.new(Robin::Config).new
+
+    assert_same own_config, Sidekiq::Middleware::Chain.new(own_config).__getobj__.instance_variable_get(:@config)
+    ran = []
+    built.add(B)
+
+    assert_equal :done, built.invoke(nil, {}, "q") { (ran << :job) && :done }
+    assert_equal [:job], ran
+    assert_empty Sidekiq::Middleware::Chain.new.to_a
+    own = Class.new(Robin::Middleware::Chain).new(config)
+
+    assert_same own, Sidekiq::Middleware::Chain.new(own).__getobj__
+  end
+
   # As Discourse's specs restore Sidekiq's server chain after changing it.
   def test_a_chain_can_be_rebuilt_from_its_entries
     sidekiq = Sidekiq::Config.new(config)

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "sidekiq"
+require "sidekiq/cron/version"
 require "robin/compat/cron_line"
 
 module Sidekiq

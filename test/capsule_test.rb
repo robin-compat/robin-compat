@@ -61,4 +61,8 @@ class SidekiqCapsuleTest < RobinCompatTest
 
     assert_nil other
   end
+
+  def test_tid_is_robins
+    assert_equal Robin::JobLogger.tid, config.capsule("default").tid
+  end
 end

@@ -366,4 +366,27 @@ class SidekiqModuleTest < RobinCompatTest
 
     assert_equal :seconds, fresh.job_timestamps
   end
+
+  # Sidekiq::Scheduled and SidekiqUniqueJobs load when they're used, as
+  # GitLab's initializer prepends to Sidekiq::Scheduled::Poller.
+  def test_scheduled_loads_when_its_used
+    code = 'require "sidekiq"; p Sidekiq.autoload?(:Scheduled); p Sidekiq::Scheduled::Poller.name; ' \
+      "p Object.autoload?(:SidekiqUniqueJobs); p SidekiqUniqueJobs::Conflict.name"
+    out, status = Open3.capture2e(RbConfig.ruby, "-I", File.expand_path("../lib", __dir__), "-e", code)
+
+    assert_predicate status, :success?, out
+    assert_equal "\"sidekiq/scheduled\"\n\"Sidekiq::Scheduled::Poller\"\n\"sidekiq_unique_jobs\"\n\"SidekiqUniqueJobs::Conflict\"\n", out
+  end
+
+  # sidekiq/version.rb and sidekiq/cron/version.rb load on their own, as
+  # gems and GitLab's patches require them.
+  def test_version_files
+    code = 'require "sidekiq/version"; require "sidekiq/cron/version"; p [Sidekiq::VERSION, Sidekiq::MAJOR, Sidekiq.gem_version.to_s, Sidekiq::Cron::VERSION, defined?(Sidekiq::Job)]'
+    out, status = Open3.capture2e(RbConfig.ruby, "-I", File.expand_path("../lib", __dir__), "-e", code)
+
+    assert_predicate status, :success?, out
+    assert_equal %(["8.1.0", 8, "8.1.0", "2.4.0", nil]\n), out
+    assert_instance_of Gem::Version, Sidekiq.gem_version
+    assert_equal Gem::Version.new(Sidekiq::VERSION), Sidekiq.gem_version
+  end
 end
