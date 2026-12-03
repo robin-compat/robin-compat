@@ -191,7 +191,9 @@ to the configuration `configure_server` yields: `Sidekiq.options`,
 For an app written for 6.5, `Sidekiq.redis` yields a redis-rb client
 (`Redis`), as Sidekiq 6.5's did, with its replies (`true` or `false` from
 `sismember` and `set(nx: true)`) and its errors (`Redis::CommandError`),
-so keep the redis gem in the Gemfile. A `namespace` in its redis options
+so keep the redis gem in the Gemfile, or add it if the Gemfile doesn't
+list it: Sidekiq 6.5 depends on it, so an app on 6.5 may use `Redis`
+without ever having listed it. A `namespace` in its redis options
 (with the redis-namespace gem) works as it did in 6.5: Robin's keys go
 under it, and `Sidekiq.redis` yields a `Redis::Namespace`.
 
