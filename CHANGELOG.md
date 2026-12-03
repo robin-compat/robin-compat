@@ -23,6 +23,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `require "sidekiq-reliable-fetch"` and gitlab-sidekiq-fetcher's
   `Sidekiq::ReliableFetch.setup_reliable_fetch!`, which changes nothing,
   as Robin's fetch is always reliable. Manyfold sets it up.
+- sidekiq-unique-jobs' `:replace` conflict strategy (`on_conflict:` or
+  `on_client_conflict:`): a push whose lock another job holds, waiting in
+  its queue, the schedule or the retries, deletes that job and takes its
+  place. And `SidekiqUniqueJobs.use_config`, which sets the settings for
+  a block, and `SidekiqUniqueJobs::Digests#delete_by_pattern`. GOV.UK's
+  asset-manager uses all three.
 
 ### Changed
 

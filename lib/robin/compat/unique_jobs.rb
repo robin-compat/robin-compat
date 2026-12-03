@@ -28,6 +28,11 @@ module Robin
       # Lock types that also lock while the job runs.
       RUNTIME = %w[while_executing until_and_while_executing].freeze
 
+      # The conflict strategies robin-compat follows, for a push whose lock
+      # another job holds (client) and a job whose twin is running
+      # (server).
+      FOLLOWED = {"client" => %w[log replace], "server" => %w[log]}.freeze
+
       # How long a lock lasts without a lock_ttl (sidekiq-unique-jobs' never
       # expire on their own; Robin's always do).
       DEFAULT_TTL = 30 * 86_400
@@ -126,6 +131,20 @@ module Robin
         # Whether +lock+ is one of sidekiq-unique-jobs' lock types.
         def lock_type?(lock) = RELEASES.key?(lock.to_s) || RUNTIME.include?(lock.to_s)
 
+        # The strategies for a push whose lock another job holds, and for
+        # a job whose twin is running, that +options+ set: on_conflict (one
+        # for both, or a Hash of client and server), then
+        # on_client_conflict and on_server_conflict.
+        def conflicts(options)
+          conflict = options["on_conflict"]
+          both = conflict.instance_of?(Hash) ? conflict.transform_keys(&:to_s) : {"client" => conflict, "server" => conflict}
+          {"client" => options["on_client_conflict"] || both["client"], "server" => options["on_server_conflict"] || both["server"]}
+        end
+
+        # Does a push of a job with +options+ replace the job holding its
+        # lock (sidekiq-unique-jobs' replace strategy)?
+        def replace?(options) = conflicts(options).fetch("client").to_s == "replace"
+
         # Warns, on +klass+'s definition, about lock options robin-compat
         # doesn't follow as sidekiq-unique-jobs does.
         def check(klass, options)
@@ -135,9 +154,11 @@ module Robin
           problems = []
           problems << "lock #{lock.inspect} isn't one of sidekiq-unique-jobs' lock types, so no lock is taken" unless lock_type?(lock)
           problems << "an until_expired lock is released when the job succeeds, not when its lock_ttl ends" if lock.to_s == "until_expired"
-          conflict = options["on_conflict"]
-          conflicts = Array(conflict.instance_of?(Hash) ? conflict.values : conflict).map(&:to_s) - %w[log]
-          problems << "on_conflict #{conflict.inspect} isn't followed: a duplicate is dropped" unless conflicts.empty?
+          conflicts(options).each do |side, strategy|
+            next if strategy.nil? || FOLLOWED.fetch(side).include?(strategy.to_s)
+
+            problems << "#{side} conflict strategy #{strategy.inspect} isn't followed: a duplicate is dropped"
+          end
           %w[unique_across_queues unique_across_workers].each do |across|
             problems << "#{across} isn't followed: jobs are unique by class, queue and arguments" if options[across]
           end
@@ -160,6 +181,40 @@ module Robin
           config.key("uniquejobs", digest, "run")
         end
       end
+
+      # sidekiq-unique-jobs' replace strategy, on Robin's unique jobs: before
+      # a push whose class replaces (on_conflict or on_client_conflict
+      # :replace) takes the lock its lock option gives it, the job holding
+      # it, if it's waiting (in its queue, the schedule or the retries), is
+      # deleted and the lock released. A holder that isn't waiting (it's
+      # running, say) keeps the lock, so the push is dropped, as the gem
+      # drops it.
+      module Replace
+        def call(job_class, payload, queue, redis)
+          # (Robin's unique jobs see only jobs that take a lock: one with a
+          # lock option took sidekiq-unique-jobs', and one without, Robin's
+          # own unique_for, which doesn't replace.)
+          replace(job_class, payload, queue) if payload.key?("lock") && UniqueJobs.replace?(payload)
+          super
+        end
+
+        private
+
+        def replace(job_class, payload, queue)
+          key = Unique.lock_key(config, Unique.digest(job_class, queue, payload.fetch("args")))
+          holder = redis { |c| c.call("GET", key) }
+          return unless holder
+
+          waiting = [Queue.new(queue, config:), ScheduledSet.new(config:), RetrySet.new(config:)].lazy.filter_map { |jobs| jobs.find_job(holder) }.first
+          return unless waiting&.delete
+
+          redis { |c| c.call("EVAL", RELEASE, 1, key, holder) }
+          # A bulk push claimed its locks ahead (see Robin::Unique.claiming):
+          # this job claims its lock again.
+          Thread.current[Unique::CLAIMS]&.delete(payload)
+        end
+      end
+      Unique::ClientMiddleware.prepend(Replace)
 
       # The lock a while_executing (or until_and_while_executing) job takes
       # as it runs: a job whose twin (same class, queue and lock arguments)

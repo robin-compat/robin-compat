@@ -124,12 +124,17 @@ keeps working as written:
   `lock_ttl` (or `SidekiqUniqueJobs.config.lock_ttl`, and 30 days without
   either) caps a lock, and `lock_args_method` (or a `lock_args` class
   method) picks the arguments that count. `SidekiqUniqueJobs.configure`
-  still works, and `enabled = false` turns locks off, as apps do in their
-  tests. What isn't followed is logged as a class loads: `until_expired`
-  locks go when the job succeeds, and `on_conflict` strategies other than
-  `:log` drop the duplicate. As with the gem, a lock on an Active Job
-  class makes no job unique (each has a new `job_id`), and Robin's
-  `robin_options unique_for:` does.
+  still works, `enabled = false` turns locks off, as apps do in their
+  tests, and `SidekiqUniqueJobs.use_config(enabled: true) { }` turns them
+  on for a block. The `:replace` strategy (`on_conflict:` or
+  `on_client_conflict:`) works: a push whose lock another job holds,
+  waiting in its queue, the schedule or the retries, deletes that job and
+  takes its place. `SidekiqUniqueJobs::Digests.new.delete_by_pattern`
+  deletes locks. What isn't followed is logged as a class loads:
+  `until_expired` locks go when the job succeeds, and the other conflict
+  strategies drop the duplicate, as `:log` does. As with the gem, a lock
+  on an Active Job class makes no job unique (each has a new `job_id`),
+  and Robin's `robin_options unique_for:` does.
 - sidekiq-throttled: `include Sidekiq::Throttled::Job` and
   `sidekiq_throttle` (`concurrency:` and `threshold:` limits, one or a
   list, with `limit`, `period`, `ttl` and `key_suffix`, any of them a

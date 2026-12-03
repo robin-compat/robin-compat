@@ -39,6 +39,14 @@ module UniqueJobsTestJobs
 
     sidekiq_options queue: "u", lock: :while_executing, lock_ttl: 30
   end
+
+  # As GOV.UK's asset-manager scans an asset: a new push replaces the
+  # one waiting.
+  class Replacing
+    include Sidekiq::Job
+
+    sidekiq_options queue: "u", lock: :until_executing, on_client_conflict: :replace
+  end
 end
 
 class UniqueJobsTest < RobinCompatTest
@@ -163,6 +171,8 @@ class UniqueJobsTest < RobinCompatTest
     job_class { sidekiq_options lock: :nope }
     job_class { sidekiq_options lock: :until_executed, on_conflict: :replace }
     job_class { sidekiq_options lock: :until_executed, on_conflict: {client: :log, server: :reschedule} }
+    job_class { sidekiq_options lock: :until_executed, on_conflict: {"client" => :reject}, on_server_conflict: :raise }
+    job_class { sidekiq_options lock: :until_executed, on_client_conflict: :replace }
     job_class { sidekiq_options lock: :until_executed, unique_across_queues: true, unique_across_workers: true }
     job_class { sidekiq_options lock: :until_executed, lock_ttl: ->(_args) { 1 } }
     job_class { sidekiq_options lock: :while_executing, on_conflict: :log, unique_across_queues: false, lock_ttl: 5 }
@@ -173,8 +183,10 @@ class UniqueJobsTest < RobinCompatTest
     assert_equal [
       "an until_expired lock is released when the job succeeds, not when its lock_ttl ends",
       "lock :nope isn't one of sidekiq-unique-jobs' lock types, so no lock is taken",
-      "on_conflict :replace isn't followed: a duplicate is dropped",
-      "on_conflict #{{"client" => :log, "server" => :reschedule}.inspect} isn't followed: a duplicate is dropped",
+      "server conflict strategy :replace isn't followed: a duplicate is dropped",
+      "server conflict strategy :reschedule isn't followed: a duplicate is dropped",
+      "client conflict strategy :reject isn't followed: a duplicate is dropped",
+      "server conflict strategy :raise isn't followed: a duplicate is dropped",
       "unique_across_queues isn't followed: jobs are unique by class, queue and arguments",
       "unique_across_workers isn't followed: jobs are unique by class, queue and arguments",
       "a lock_ttl Proc isn't followed: the lock lasts 30 days"
@@ -191,6 +203,150 @@ class UniqueJobsTest < RobinCompatTest
 
     assert_includes @log.string, "#{klass}: sidekiq-unique-jobs doesn't make Active Job jobs unique (each has a new job_id), " \
       "and neither does robin-compat; robin_options unique_for: does"
+  end
+
+  # As asset-manager's tests turn locks on for one test, and back off.
+  def test_use_config_sets_settings_for_the_block
+    SidekiqUniqueJobs.config.enabled = false
+    SidekiqUniqueJobs.use_config(enabled: true, lock_ttl: 5) { UntilExecuted.perform_async(1) }
+
+    assert_raises(ArgumentError) { SidekiqUniqueJobs.use_config(enabled: true) { raise ArgumentError } }
+    UntilExecuted.perform_async(1)
+
+    assert_equal [[nil, [1]], [600.0, [1]]], queued.map { |job| job.values_at("unique_for", "args") }
+    assert_equal [false, nil], [SidekiqUniqueJobs.config.enabled, SidekiqUniqueJobs.config.lock_ttl]
+  end
+
+  # A push whose lock another job holds replaces that job, waiting in its
+  # queue, the schedule or the retries, as sidekiq-unique-jobs' replace
+  # strategy does. Other jobs, and classes that don't replace, are left.
+  def test_a_replacing_push_deletes_the_job_holding_its_lock
+    first = Replacing.perform_async(1)
+    Replacing.perform_async(2)
+    second = Replacing.perform_async(1)
+
+    refute_equal first, second
+    assert_equal [[[1], second], [[2], nil]], queued.map { |job| [job["args"], (job["jid"] if job["args"] == [1])] }
+    later = Replacing.perform_in(60, 3)
+    retrying = Replacing.perform_in(60, 4)
+    redis("ZREM", key("schedule"), redis("ZRANGE", key("schedule"), 0, -1).find { |raw| raw.include?(retrying) })
+    redis("ZADD", key("retry"), 1, JSON.generate({"class" => Replacing.name, "args" => [4], "jid" => retrying, "queue" => "u"}))
+    Replacing.perform_async(3)
+    Replacing.perform_async(4)
+
+    assert_equal [0, 0], [redis("ZCARD", key("schedule")), redis("ZCARD", key("retry"))]
+    assert_equal [[4], [3], [1], [2]], queued.map { |job| job["args"] }
+    refute_includes queued.map { |job| job["jid"] }, later
+    UntilExecuted.perform_async(1)
+
+    assert_nil UntilExecuted.perform_async(1)
+  end
+
+  # Pushed to another Redis, it replaces the job there; and a lock option
+  # pushed with the job (as a Symbol, before its round trip) replaces too.
+  def test_replacing_on_another_config_and_with_a_pushed_lock
+    other = Robin::Config.new
+    other.redis = {url: REDIS_URL}
+    other.key_prefix = "#{key_prefix_for_test}other:"
+    other.internal_key_prefix = "#{key_prefix_for_test}other:robin:"
+    client = Robin::Client.new(config: other)
+    client.push("class" => Replacing, "args" => [1])
+    replacement = client.push("class" => Replacing, "args" => [1])
+    client.push("class" => Replacing, "args" => [2], "at" => 60)
+    client.push("class" => Replacing, "args" => [2])
+    retrying = client.push("class" => Replacing, "args" => [3], "at" => 60)
+    redis("ZREM", key("other:schedule"), redis("ZRANGE", key("other:schedule"), 0, -1).find { |raw| raw.include?(retrying) })
+    redis("ZADD", key("other:retry"), 1, JSON.generate({"class" => Replacing.name, "args" => [3], "jid" => retrying, "queue" => "u"}))
+    client.push("class" => Replacing, "args" => [3])
+    item = {"class" => UntilExecuted, "args" => [5], "lock" => :until_executing, "on_client_conflict" => :replace}
+    2.times { Sidekiq::Client.push(item) }
+
+    assert_equal [3, 0, 0], [redis("LLEN", key("other:queue:u")), redis("ZCARD", key("other:schedule")), redis("ZCARD", key("other:retry"))]
+    assert_includes redis("LRANGE", key("other:queue:u"), 0, -1).map { |raw| JSON.parse(raw)["jid"] }, replacement
+    assert_equal [[5]], queued.map { |job| job["args"] }
+  ensure
+    other&.redis_pool&.shutdown
+  end
+
+  # Only for a lock taken at push: a lock of its own (unique_for) or none
+  # (locks turned off) isn't replaced.
+  def test_replacing_is_for_pushes_taking_a_sidekiq_unique_jobs_lock
+    own = job_class { sidekiq_options queue: "u", unique_for: 60, on_conflict: :replace }
+    Object.const_set(:ReplacingOwnLock, own)
+    first = own.perform_async(1)
+
+    assert_nil own.perform_async(1)
+    held = Replacing.perform_async(1)
+    SidekiqUniqueJobs.config.enabled = false
+    Replacing.perform_async(1)
+
+    assert_equal [[1], [1], [1]], queued.map { |job| job["args"] }
+    assert_equal [first, held].sort, (queued.map { |job| job["jid"] } & [first, held]).sort
+  ensure
+    Object.send(:remove_const, :ReplacingOwnLock)
+  end
+
+  # A job holding the lock that isn't waiting (it was fetched, and holds
+  # its lock until it starts) isn't replaced: the push is dropped, as the
+  # gem drops it, and the lock stays.
+  def test_a_push_whose_lock_is_held_by_a_job_not_waiting_is_dropped
+    first = Replacing.perform_async(1)
+    redis("RPOP", key("queue:u"))
+
+    assert_nil Replacing.perform_async(1)
+    assert_equal first, redis("GET", key("robin:unique:#{Robin::Unique.digest(Replacing.name, "u", [1])}"))
+  end
+
+  # Without a job holding its lock, a push looks no further: one round
+  # trip more than one that doesn't replace.
+  def test_a_push_with_its_lock_free_replaces_nothing
+    assert_roundtrips(2) { UntilExecuting.perform_async(1) }
+    assert_roundtrips(3) { Replacing.perform_async(1) }
+  end
+
+  # A holder waiting in its queue is found there, without looking in the
+  # schedule and the retries.
+  def test_a_holder_in_its_queue_is_found_there
+    Replacing.perform_async(1)
+
+    assert_roundtrips(6) { Replacing.perform_async(1) }
+  end
+
+  # In a bulk push, which claims its locks ahead, a job whose lock another
+  # holds claims it again once that one is replaced.
+  def test_a_bulk_push_replaces_too
+    Replacing.perform_async(1)
+    jids = Replacing.perform_bulk([[1], [2]])
+
+    assert_equal jids.sort, queued.map { |job| job["jid"] }.sort
+  end
+
+  def test_conflict_strategies
+    conflicts = ->(options) { Robin::Compat::UniqueJobs.conflicts(options).values }
+
+    assert_equal [[nil, nil], [:replace, :replace], ["log", :raise], [nil, :raise], [:replace, :reject]],
+      [{}, {"on_conflict" => :replace}, {"on_conflict" => {client: "log", server: :raise}}, {"on_conflict" => {server: :raise}},
+        {"on_conflict" => :log, "on_client_conflict" => :replace, "on_server_conflict" => :reject}].map(&conflicts)
+    assert_true Robin::Compat::UniqueJobs.replace?({"on_conflict" => {"client" => "replace"}})
+    assert_true Robin::Compat::UniqueJobs.replace?({"on_client_conflict" => :replace})
+    assert_false Robin::Compat::UniqueJobs.replace?({"on_server_conflict" => :replace})
+  end
+
+  # Digests#delete_by_pattern deletes the locks (asset-manager's tests
+  # clear them all with "*").
+  def test_digests_delete_by_pattern
+    UntilExecuted.perform_async(1)
+    UntilExecuted.perform_async(2)
+    redis("SET", Robin::Compat::UniqueJobs.runtime_key(config, Running, payload, "u"), "j1")
+    digest = redis("KEYS", key("robin:unique:*")).first.delete_prefix(key("robin:unique:"))
+
+    assert_equal 1, SidekiqUniqueJobs::Digests.new.delete_by_pattern(digest)
+    redis("SET", key("robin:other"), "kept")
+
+    assert_equal 2, SidekiqUniqueJobs::Digests.new(config: config).delete_by_pattern("*", count: 1)
+    assert_empty redis("KEYS", key("*unique*"))
+    assert_equal "kept", redis("GET", key("robin:other"))
+    assert_equal 0, SidekiqUniqueJobs::Digests.new.delete_by_pattern("*")
   end
 
   def runtime_lock
