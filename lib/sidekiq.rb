@@ -221,6 +221,10 @@ module Sidekiq
   # used.
   autoload :LimitFetch, "sidekiq/limit_fetch"
 
+  # gitlab-sidekiq-fetcher's (see sidekiq/reliable_fetch.rb), loaded when
+  # it's used, as the gem required it.
+  %i[BaseReliableFetch ReliableFetch SemiReliableFetch].each { |name| autoload name, "sidekiq/reliable_fetch" }
+
   # A server runs sidekiq-cron's jobs (Cron.boot) if the app uses
   # Sidekiq::Cron, has its schedule file or has its jobs in Redis.
   CRON_START = -> { Cron.boot(Robin.config) if cron? }

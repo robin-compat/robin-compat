@@ -62,8 +62,9 @@ to your Gemfile, which both brought in.
 
 Other gems that depend on the sidekiq gem bring it back:
 sentry-sidekiq, rspec-sidekiq, sidekiq-unique-jobs, sidekiq-throttled,
-sidekiq-limit_fetch, sidekiq-failures, sidekiq-status, sidekiq_alive, yabeda-sidekiq and
-judoscale-sidekiq, among others. Bundler then installs the real Sidekiq
+sidekiq-limit_fetch, gitlab-sidekiq-fetcher, sidekiq-failures,
+sidekiq-status, sidekiq_alive, yabeda-sidekiq and judoscale-sidekiq,
+among others. Bundler then installs the real Sidekiq
 next to robin-compat, and whichever comes first on the load path is the
 Sidekiq your app gets (usually the real one, so it fails to boot or runs
 on Sidekiq without saying so). Remove those gems before you switch (Robin
@@ -252,7 +253,9 @@ carry over:
   a warning and carries on. Robin's own extension API is
   `Robin::Web.register`.
 - **Fetching is always reliable.** Jobs a crashed process was running are
-  put back on their queues, without Sidekiq Pro's `super_fetch!`.
+  put back on their queues, without Sidekiq Pro's `super_fetch!` or
+  gitlab-sidekiq-fetcher (whose `setup_reliable_fetch!` changes nothing,
+  so drop the gem and keep the call or remove it).
 - **A fetch class** (`config[:fetch_class]`, a `Sidekiq::BasicFetch`
   subclass) chooses the queues each fetch takes from, with its
   `queues_cmd`, but Robin fetches the jobs itself, so a `retrieve_work`

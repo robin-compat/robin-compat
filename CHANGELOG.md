@@ -20,6 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Sidekiq::MAJOR`, `SidekiqUniqueJobs.logger`, and
   `SidekiqUniqueJobs.reflect`, whose callbacks are kept but not called
   (which is logged). GOV.UK's Publishing API didn't boot without them.
+- `require "sidekiq-reliable-fetch"` and gitlab-sidekiq-fetcher's
+  `Sidekiq::ReliableFetch.setup_reliable_fetch!`, which changes nothing,
+  as Robin's fetch is always reliable. Manyfold sets it up.
 
 ### Changed
 
