@@ -72,7 +72,9 @@ has unique jobs, rate limiters, job progress and a health check built in,
 and robin-compat keeps sidekiq-unique-jobs', sidekiq-throttled's and
 sidekiq-limit_fetch's options working: see below),
 and check that `Gemfile.lock` lists no
-`sidekiq` gem after `bundle install`.
+`sidekiq` gem after `bundle install`. A gem your app uses that only one of
+them brought in goes too, so add it to the Gemfile (request_store-sidekiq
+brings in request_store, for one).
 
 Then `bundle install`. That's the only change to your app. Everything else
 keeps working as written:
