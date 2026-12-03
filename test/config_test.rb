@@ -96,7 +96,8 @@ class ConfigTest < RobinCompatTest
 
   def test_redis_options_are_translated
     sidekiq.redis = {url: "redis://h:1/2", size: 9, network_timeout: 4, driver: :hiredis, reconnect_attempts: 2,
-                     reconnect_delay: 1, reconnect_delay_max: 5, role: :master, protocol: 3, id: "x", pool_timeout: 7}
+                     reconnect_delay: 1, reconnect_delay_max: 5, role: :master, protocol: 3, id: "x", pool_timeout: 7,
+                     middlewares: [Module.new], custom: {loading_retry_attempts: [0.1]}}
 
     assert_equal({url: "redis://h:1/2", pool_size: 9, connect_timeout: 4, read_timeout: 4, write_timeout: 4, pool_timeout: 7},
       config.redis_options)

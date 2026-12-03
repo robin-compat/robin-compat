@@ -67,6 +67,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Sidekiq 6.5's `namespace` redis option puts every key under the
   namespace, and `reconnect_delay` and `reconnect_delay_max` are taken
   (and left to Robin, which reconnects itself).
+- The `middlewares` and `custom` redis options, which redis-client
+  takes, are taken and left out, as Robin reconnects and retries a
+  server that's loading its data itself. Lago passes them.
 - Rails 6.1, 7.0 and 7.1 support, with robin 0.2.0 (whose Rails
   integration needs 6.1 now): CI runs every test against each Rails
   release line from 6.1 (`RAILS_VERSION` picks one).

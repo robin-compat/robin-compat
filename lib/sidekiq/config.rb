@@ -18,9 +18,13 @@ module Sidekiq
     }.freeze
 
     # Redis options Sidekiq takes that Robin names differently (or, like
-    # the client's driver choice and reconnecting, doesn't need).
+    # the client's driver choice, reconnecting and redis-client
+    # middlewares with their +custom+ data, doesn't need: Robin
+    # reconnects and retries a LOADING server itself).
     REDIS_RENAMES = {size: :pool_size, network_timeout: :timeout}.freeze
-    REDIS_IGNORED = %i[driver reconnect_attempts reconnect_delay reconnect_delay_max role protocol id].freeze
+    REDIS_IGNORED = %i[
+      driver reconnect_attempts reconnect_delay reconnect_delay_max role protocol id middlewares custom
+    ].freeze
 
     # Wraps +robin+, a Robin::Config. Given options instead (or nothing),
     # as Sidekiq::Config.new(options = {}) takes them, it's a new
