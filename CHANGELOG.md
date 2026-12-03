@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for the transaction to commit (on Robin's transactional push, from
   Rails 7.2), with its jid at once. GOV.UK's Whitehall pushes jobs this
   way.
+- The `middlewares` and `custom` redis options, which redis-client
+  takes, are taken and left out, as Robin reconnects and retries a
+  server that's loading its data itself. Lago passes them.
 - `require "sidekiq_unique_jobs/testing"`, which turns on Sidekiq's fake
   mode and loads sidekiq-unique-jobs' `have_valid_sidekiq_options` RSpec
   matcher.
@@ -67,9 +70,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Sidekiq 6.5's `namespace` redis option puts every key under the
   namespace, and `reconnect_delay` and `reconnect_delay_max` are taken
   (and left to Robin, which reconnects itself).
-- The `middlewares` and `custom` redis options, which redis-client
-  takes, are taken and left out, as Robin reconnects and retries a
-  server that's loading its data itself. Lago passes them.
 - Rails 6.1, 7.0 and 7.1 support, with robin 0.2.0 (whose Rails
   integration needs 6.1 now): CI runs every test against each Rails
   release line from 6.1 (`RAILS_VERSION` picks one).
