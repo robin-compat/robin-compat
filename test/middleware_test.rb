@@ -158,7 +158,7 @@ class LoggerAndRetryTest < RobinCompatTest
     assert_same logger, Sidekiq.logger
     assert_includes io.string, "inner"
     refute_includes io.string, "outer"
-    assert_same Robin::Discard, Sidekiq::JobRetry::Skip
+    assert_operator Sidekiq::JobRetry::Skip, :<, Sidekiq::JobRetry::Handled
     assert_operator Sidekiq::JobRetry::Handled, :<, RuntimeError
   end
 end

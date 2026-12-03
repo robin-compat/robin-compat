@@ -132,6 +132,33 @@ class ClientTest < RobinCompatTest
     other&.redis_pool&.shutdown
   end
 
+  # Inside Client.via, Sidekiq.redis and the API work on its pool's Redis
+  # too, as on Sidekiq (GitLab moves jobs between its shards so).
+  def test_via_points_this_threads_redis_at_its_pool
+    other = Robin::Config.new
+    # (Another database of the test Redis, whether TCP or a Unix socket:
+    # the one before, as CI's tests use the last.)
+    url = Robin::Redis::Connection.parse_url(REDIS_URL)
+    db = url.fetch(:db, 0)
+    other.redis = url.merge(db: db.zero? ? 1 : db - 1)
+    other.key_prefix = config.key_prefix
+    seen = Sidekiq::Client.via(other.redis_pool) do
+      Sidekiq.redis { |c| c.call("SET", key("via"), "1") }
+      ClientTestJob.perform_async
+      [Sidekiq::Queue.new.size, Robin.config.redis_pool]
+    end
+
+    assert_equal [1, other.redis_pool], seen
+    assert_nil redis("GET", key("via"))
+    assert_equal 0, Sidekiq::Queue.new.size
+    assert_same Robin.config.redis_pool, Robin.config.redis_pool
+    refute_same other.redis_pool, Robin.config.redis_pool
+    other.redis { |c| assert_equal "1", c.call("GET", key("via")) }
+  ensure
+    other&.redis { |c| c.call("DEL", key("via"), key("queue:default"), key("queues")) }
+    other&.redis_pool&.shutdown
+  end
+
   def test_pushes_go_to_the_clients_pool
     other = other_config
     pools = record_push_pools

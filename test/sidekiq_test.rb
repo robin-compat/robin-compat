@@ -389,4 +389,15 @@ class SidekiqModuleTest < RobinCompatTest
     assert_instance_of Gem::Version, Sidekiq.gem_version
     assert_equal Gem::Version.new(Sidekiq::VERSION), Sidekiq.gem_version
   end
+
+  # sidekiq/job_retry loads on its own, before Sidekiq or Robin, as
+  # GitLab's sidekiq-cluster requires it (with Robin's module opened by
+  # robin-compat's version file, as Bundler loads the gemspec).
+  def test_job_retry_loads_on_its_own
+    code = 'require "robin/compat/version"; require "sidekiq/job_retry"; p Sidekiq::JobRetry::Skip.superclass'
+    out, status = Open3.capture2e(RbConfig.ruby, "-I", File.expand_path("../lib", __dir__), "-e", code)
+
+    assert_predicate status, :success?, out
+    assert_equal "Sidekiq::JobRetry::Handled\n", out
+  end
 end

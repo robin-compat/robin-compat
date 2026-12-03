@@ -81,10 +81,11 @@ module Sidekiq
 
       def __set_test_mode(mode, &) = switch(mode, &)
 
-      # The job class named +name+.
+      # The job class named +name+ (a NameError for an anonymous class's
+      # job, which has none, as on Sidekiq).
       # mutant:disable -- `const_get` on Testing instead of Object differs
       # only for constants nested in Testing, none of which are job classes.
-      def job_class(name) = Object.const_get(name)
+      def job_class(name) = Object.const_get(name.to_s)
 
       private
 

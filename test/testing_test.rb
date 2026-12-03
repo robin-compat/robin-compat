@@ -635,4 +635,30 @@ class TestingTest < RobinCompatTest
 
     assert_equal 1, UntilExecutingJob.jobs.size
   end
+
+  # A job pushed through the Active Job wrapper itself names Sidekiq's
+  # wrapper class, as the adapter's jobs do, so it's among the wrapper's
+  # jobs (GitLab defers a mail job so).
+  def test_jobs_pushed_through_the_wrapper_name_sidekiqs
+    wrapper = ActiveJob::QueueAdapters::SidekiqAdapter::JobWrapper
+    wrapper.set(queue: "mailers", wrapped: "MailJob").perform_in(10, {"job_class" => "MailJob"})
+    Sidekiq.compatible_with = "7.3"
+    wrapper.perform_async({"job_class" => "MailJob"})
+
+    assert_equal ["Sidekiq::ActiveJob::Wrapper"], Sidekiq::Queues["mailers"].map { |job| job.fetch("class") }
+    assert_equal 1, wrapper.jobs.size
+    assert_equal ["ActiveJob::QueueAdapters::SidekiqAdapter::JobWrapper"], wrapper.jobs.map { |job| job.fetch("class") }
+  end
+
+  # An anonymous class's job can't run inline: a NameError, as on
+  # Sidekiq (GitLab's specs count on it).
+  def test_an_anonymous_classs_job_cant_run_inline
+    anonymous = Class.new do
+      include Sidekiq::Job
+
+      def perform = nil
+    end
+
+    assert_raises(NameError) { Sidekiq::Testing.inline! { anonymous.perform_async } }
+  end
 end

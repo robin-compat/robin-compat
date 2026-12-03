@@ -12,7 +12,9 @@ module Sidekiq
       def push_bulk(items) = new.push_bulk(items)
 
       # Pushes to another Redis (a Sidekiq::RedisConnection::Pool, or
-      # Robin's own pool) for the duration of the block.
+      # Robin's own pool) for the duration of the block, and so does
+      # everything else this thread does with Redis there (Sidekiq.redis,
+      # the API), as on Sidekiq (see ViaPool).
       def via(pool, &) = Robin::Client.via(robin_pool(pool), &)
 
       def enqueue(klass, *args) = klass.client_push({"class" => klass, "args" => args})
@@ -82,4 +84,13 @@ module Sidekiq
 
     def robin = Robin::Client.new(config: @config, pool: @pool, chain: @chain)
   end
+
+  # Robin's config gives the pool of an enclosing Client.via block, in
+  # that thread, as Sidekiq's gives its thread's Redis pool: so
+  # Sidekiq.redis and the API work on that Redis there, as GitLab moves
+  # jobs between its Redis shards.
+  module ViaPool
+    def redis_pool = Robin::Client.current_pool || super
+  end
+  Robin::Config.prepend(ViaPool)
 end

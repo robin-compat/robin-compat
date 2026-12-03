@@ -96,6 +96,23 @@ class ConfigTest < RobinCompatTest
 
   # config[:lifecycle_events] is Robin's, by event, as Gumroad's specs
   # run its startup blocks.
+  # Robin's settings are methods of Sidekiq::Config too, as RSpec's
+  # verifying doubles check (GitLab's specs make
+  # instance_double(Sidekiq::Config, queues: [...])).
+  def test_robins_settings_are_methods_of_its_own
+    assert_includes Sidekiq::Config.public_instance_methods(false), :queues
+    assert Sidekiq::Config.public_method_defined?(:concurrency=)
+    sidekiq.queues = %w[a b]
+
+    assert_equal %w[a b], sidekiq.queues
+    assert_equal %w[a b], config.queues
+    seen = []
+    sidekiq.on(:startup) { seen << :started }
+    config.lifecycle.fetch(:startup).last.call
+
+    assert_equal [:started], seen
+  end
+
   def test_lifecycle_events
     sidekiq.on(:startup) { :started }
 
@@ -105,7 +122,7 @@ class ConfigTest < RobinCompatTest
 
   def test_redis_options_are_translated
     sidekiq.redis = {url: "redis://h:1/2", size: 9, network_timeout: 4, driver: :hiredis, reconnect_attempts: 2,
-                     reconnect_delay: 1, reconnect_delay_max: 5, role: :master, protocol: 3, id: "x", pool_timeout: 7,
+                     reconnect_delay: 1, reconnect_delay_max: 5, role: :master, protocol: 3, id: "x", pool_timeout: 7, command_builder: Object,
                      middlewares: [Module.new], custom: {loading_retry_attempts: [0.1]}}
 
     assert_equal({url: "redis://h:1/2", pool_size: 9, connect_timeout: 4, read_timeout: 4, write_timeout: 4, pool_timeout: 7},

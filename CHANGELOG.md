@@ -15,9 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Rails 7.2), with its jid at once. GOV.UK's Whitehall pushes jobs this
   way.
 - `require "sidekiq/scheduled"`: `Sidekiq::Scheduled::Enq#enqueue_jobs`
-  moves the jobs due by `Time.now` onto their queues, and `Poller` and
-  `config[:scheduled_enq]` are there for apps that build on them.
-  Gumroad's and GitLab's tests use them.
+  pushes the jobs due by `Time.now` again, through its client (which a
+  subclass may replace, as GitLab's routes each job to its Redis shard),
+  and `Poller` and `config[:scheduled_enq]` are there for apps that
+  build on them. Gumroad's and GitLab's tests use them.
 - sidekiq-unique-jobs' conflict strategies of an app's own
   (`SidekiqUniqueJobs.config.add_strategy` and `strategies`, and
   `SidekiqUniqueJobs::OnConflict::Strategy`), called with each job a
@@ -63,6 +64,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `host`, `port` and the rest), as redis-client's does, and
   `config[:lifecycle_events]` gives the lifecycle blocks by event.
   Gumroad's specs read both.
+- `Sidekiq::JobRetry.new(capsule)` and `#local`, which records a failed
+  job's retry (or moves it to the dead set) as Robin would and raises
+  `Handled`, as apps' specs put jobs in the retry set, and
+  `JobRetry::DEFAULT_MAX_RETRY_ATTEMPTS`.
+- `Sidekiq::Client.via(pool)` points `Sidekiq.redis` and the API at that
+  pool too, in its block, as on Sidekiq. GitLab moves jobs between its
+  Redis shards so.
+- `Sidekiq::Capsule#identity`, the process's, as GitLab tracks its jobs
+  by it, and Robin's settings as methods of `Sidekiq::Config` itself,
+  which RSpec's verifying doubles check.
+- The `command_builder` redis option, which redis-client takes, is
+  taken and left out.
 - `require "sidekiq_unique_jobs/testing"`, which turns on Sidekiq's fake
   mode and loads sidekiq-unique-jobs' `have_valid_sidekiq_options` RSpec
   matcher.
@@ -83,9 +96,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Robin's default logger is a `Sidekiq::Logger`, as Sidekiq's is. A
   logger of the app's own is left as it is.
+- `Sidekiq::JobRetry::Skip` is a `Handled`, as on Sidekiq (it was
+  `Robin::Discard`), and a job that raises either isn't retried: it's
+  done. GitLab's job logger tells them apart this way.
+- A job class's `perform_async` goes through `Sidekiq::Job::Setter`, as
+  on Sidekiq, so a module an app prepends to `Setter#perform_async`
+  sees every push. GitLab routes jobs to their Redis shard this way.
 
 ### Fixed
 
+- A module an app prepends to `Sidekiq::Job::ClassMethods` (GitLab's
+  check on `perform_async` inside a transaction) was skipped when the
+  class methods were extended before Robin's, as
+  `ActiveSupport::Concern` extends them. Robin's now always come after.
+- A `sidekiq_retry_in` block is read when a job fails, so a test's stub
+  of `sidekiq_retry_in_block` sets the retry's delay, as on Sidekiq.
+- Jobs pushed through the Active Job wrapper itself
+  (`JobWrapper.set(...).perform_in`) named Robin's wrapper class, so
+  `JobWrapper.jobs` didn't list them. They name Sidekiq's, as the
+  adapter's jobs do.
+- Under `Sidekiq::Testing`, running an anonymous class's job inline
+  raised a `TypeError`. It raises a `NameError`, as on Sidekiq.
+- `require "sidekiq/job_retry"` on its own, before Sidekiq (as GitLab's
+  `sidekiq-cluster` requires it), failed.
 - Under `Sidekiq::Testing`'s fake mode, a job pushed with an `at` that
   isn't later than now (a bulk push staggered from now, say) lost it.
   It keeps it, as on Sidekiq.

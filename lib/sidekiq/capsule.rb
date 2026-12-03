@@ -30,6 +30,17 @@ module Sidekiq
 
     # The worker thread's id, as Robin's log lines show it.
     def tid = Robin::JobLogger.tid
+
+    # The process's identity, as Sidekiq's: its hostname, pid and a nonce
+    # (a forked process has its own).
+    def identity = CapsuleMethods.identity
+
+    def self.identity
+      pid = ::Process.pid
+      @identity = nil unless @pid == pid
+      @pid = pid
+      @identity ||= "#{Robin.hostname}:#{pid}:#{SecureRandom.hex(6)}"
+    end
   end
   Robin::Capsule.include(CapsuleMethods)
 

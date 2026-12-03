@@ -65,4 +65,23 @@ class SidekiqCapsuleTest < RobinCompatTest
   def test_tid_is_robins
     assert_equal Robin::JobLogger.tid, config.capsule("default").tid
   end
+
+  # The process's identity, as Sidekiq's: the same in every capsule, and
+  # another in a forked process.
+  def test_identity
+    identity = config.capsule("default").identity
+
+    assert_match(/\A#{Regexp.escape(Robin.hostname)}:#{Process.pid}:\h{12}\z/o, identity)
+    assert_equal identity, config.capsule("other").identity
+    forked = Process.pid + 1
+    Process.singleton_class.alias_method(:real_pid, :pid)
+    Process.define_singleton_method(:pid) { forked }
+
+    refute_equal identity, Sidekiq::CapsuleMethods.identity
+    assert_match(/:#{forked}:/, Sidekiq::CapsuleMethods.identity)
+    assert_equal Sidekiq::CapsuleMethods.identity, Sidekiq::CapsuleMethods.identity
+  ensure
+    Process.singleton_class.alias_method(:pid, :real_pid)
+    Process.singleton_class.remove_method(:real_pid)
+  end
 end

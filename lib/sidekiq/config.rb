@@ -18,12 +18,13 @@ module Sidekiq
     }.freeze
 
     # Redis options Sidekiq takes that Robin names differently (or, like
-    # the client's driver choice, reconnecting and redis-client
-    # middlewares with their +custom+ data, doesn't need: Robin
-    # reconnects and retries a LOADING server itself).
+    # the client's driver choice, reconnecting, redis-client middlewares
+    # with their +custom+ data and its command builder, doesn't need:
+    # Robin reconnects and retries a LOADING server itself).
     REDIS_RENAMES = {size: :pool_size, network_timeout: :timeout}.freeze
     REDIS_IGNORED = %i[
       driver reconnect_attempts reconnect_delay reconnect_delay_max role protocol id middlewares custom
+      command_builder
     ].freeze
 
     # Wraps +robin+, a Robin::Config. Given options instead (or nothing),
@@ -250,5 +251,13 @@ module Sidekiq
       end
     end
     Robin::Config.prepend(ErrorHandlers)
+
+    # Robin's settings, each a method of this class too (not only through
+    # the delegation), as RSpec's verifying doubles of Sidekiq::Config
+    # check (instance_double(Sidekiq::Config, queues: [...]), as GitLab's
+    # specs make).
+    (Robin::Config.public_instance_methods(false) - public_instance_methods).each do |name|
+      define_method(name) { |*args, **kwargs, &block| robin.public_send(name, *args, **kwargs, &block) }
+    end
   end
 end

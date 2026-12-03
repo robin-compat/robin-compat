@@ -266,7 +266,7 @@ class JobTest < RobinCompatTest
     assert_true HardJob.set(sync: true).perform_async(3)
     assert_equal [[1], [2], [3]], RAN.map(&:last)
     assert_equal [:client, :server] * 3, seen.map(&:first)
-    assert_equal [HardJob.name, "critical", config.redis_pool], seen[0].drop(1)
+    assert_equal [HardJob, "critical", config.redis_pool], seen[0].drop(1)
     assert_equal [HardJob, RAN.first.first, "critical"], seen[1].drop(1)
     assert_equal [], queued
   end
@@ -473,5 +473,61 @@ class JobTest < RobinCompatTest
 
     assert_equal ["mailers", :mailers], [klass.robin_sidekiq_options.fetch("queue"), klass.get_sidekiq_options.fetch("queue")]
     assert_instance_of Sidekiq::Client, klass.build_client
+  end
+
+  # Sidekiq's class methods come before Robin's even when they're
+  # extended first, as ActiveSupport::Concern extends them, so a module
+  # prepended to them (GitLab's check on perform_async) is reached.
+  def test_its_class_methods_come_before_robins
+    checked = []
+    check = Module.new { define_method(:perform_async) { |*args| (checked << args) && super(*args) } }
+    Sidekiq::Job::ClassMethods.prepend(check)
+    klass = Class.new do
+      extend Sidekiq::Job::ClassMethods
+      include Sidekiq::Job
+
+      def self.name = "JobTest::Concerned"
+    end
+    ancestors = klass.singleton_class.ancestors
+
+    assert_operator ancestors.index(Sidekiq::Job::ClassMethods), :<, ancestors.index(Robin::Job::ClassMethods)
+    klass.perform_async(1)
+
+    assert_equal [[1]], checked
+  ensure
+    check.send(:remove_method, :perform_async)
+  end
+
+  # perform_async goes through the setter, as on Sidekiq, so a module
+  # prepended to Setter#perform_async sees it (GitLab routes jobs so).
+  def test_perform_async_goes_through_the_setter
+    seen = []
+    hook = Module.new { define_method(:perform_async) { |*args| (seen << args) && super(*args) } }
+    Sidekiq::Job::Setter.prepend(hook)
+    jid = HardJob.perform_async(1, 2)
+
+    assert_equal [[1, 2]], seen
+    assert_match(/\A\h{24}\z/, jid)
+  ensure
+    hook.send(:remove_method, :perform_async)
+  end
+
+  # Robin's retry hook is the sidekiq_retry_in block (its count from 0),
+  # else the class's robin_retry_in.
+  def test_robins_retry_hook
+    sidekiqs = Class.new do
+      include Sidekiq::Job
+
+      sidekiq_retry_in { |count, _error, _job| count + 10 }
+    end
+    robins = Class.new do
+      include Sidekiq::Job
+
+      robin_retry_in { |failures, _error, _job| failures + 100 }
+    end
+
+    assert_equal 11, sidekiqs.robin_retry_in_block.call(2, nil, {})
+    assert_equal 102, robins.robin_retry_in_block.call(2, nil, {})
+    assert_nil Class.new { include Sidekiq::Job }.robin_retry_in_block
   end
 end

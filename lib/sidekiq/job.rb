@@ -78,6 +78,13 @@ module Sidekiq
     end
 
     module ClassMethods
+      # Robin's come after these, however the class gets them: even when
+      # these are extended first (as ActiveSupport::Concern's
+      # append_features does, which GitLab extends Sidekiq::Job with), so
+      # a module an app prepends to these (GitLab's check on
+      # perform_async) still comes first.
+      include Robin::Job::ClassMethods
+
       def sidekiq_options(opts = nil)
         given = opts.to_h # Sidekiq takes nil as no options
         (@sidekiq_options_given ||= {}).merge!(given.transform_keys(&:to_s))
@@ -129,7 +136,16 @@ module Sidekiq
       # first time the job fails.
       def sidekiq_retry_in(&block)
         @sidekiq_retry_in_block = block
-        robin_retry_in { |failures, exception, job| Job.retry_delay(block.call(failures - 1, exception, job)) }
+      end
+
+      # Robin's retry hook: the sidekiq_retry_in block, as it is when a
+      # job fails (which a test may stub, as GitLab's do), else Robin's
+      # own.
+      def robin_retry_in_block
+        block = sidekiq_retry_in_block
+        return super unless block
+
+        ->(failures, exception, job) { Job.retry_delay(block.call(failures - 1, exception, job)) }
       end
 
       def sidekiq_retry_in_block
@@ -146,7 +162,9 @@ module Sidekiq
 
       def set(options) = Setter.new(self, options)
 
-      # perform_async is Robin::Job's (pushing through client_push below).
+      # Through the setter, as Sidekiq's goes (an app may prepend to
+      # Setter#perform_async alone, as GitLab routes its jobs so).
+      def perform_async(*) = Setter.new(self, {}).perform_async(*)
 
       def perform_in(interval, *) = Setter.new(self, {}).perform_in(interval, *)
       alias_method :perform_at, :perform_in
@@ -184,10 +202,13 @@ module Sidekiq
 
     # Per-push options: HardJob.set(queue: "low", wait: 30).perform_async(1)
     class Setter
+      # mutant:disable -- skipping set for no options only saves
+      # allocations (a class's perform_async makes one with none, for
+      # every job): set with none changes nothing.
       def initialize(klass, options)
         @klass = klass
         @options = {}
-        set(options)
+        set(options) unless options.empty?
       end
 
       # +wait_until+ (or +wait+) is resolved now, as Sidekiq resolves it (so
@@ -219,7 +240,8 @@ module Sidekiq
         item = client.normalize(@options.except("pool").merge({"class" => @klass, "args" => []}))
         item["args"] = args
         config = Robin.config
-        pushed = config.client_middleware.invoke(item.fetch("class"), item, item.fetch("queue"), config.redis_pool) { item }
+        # (Client middleware gets the class itself, as on Sidekiq.)
+        pushed = config.client_middleware.invoke(@klass, item, item.fetch("queue"), config.redis_pool) { item }
         return unless pushed
 
         job = Robin.load_json(Robin.dump_json(item))

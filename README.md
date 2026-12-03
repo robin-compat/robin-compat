@@ -98,9 +98,14 @@ keeps working as written:
 - `Sidekiq::Deploy.mark!` (`require "sidekiq/deploy"`): the dashboard's
   metrics charts show each deploy
 - `Sidekiq::Scheduled::Enq#enqueue_jobs` (`require "sidekiq/scheduled"`),
-  which moves the jobs due by `Time.now` onto their queues, as tests that
-  promote due retries call it. Robin's server moves due jobs itself, so
-  `Sidekiq::Scheduled::Poller` is there to build on, not to run
+  which pushes the jobs due by `Time.now` again through its client, as
+  tests that promote due retries call it. Robin's server moves due jobs
+  itself, so `Sidekiq::Scheduled::Poller` is there to build on, not to
+  run
+- `Sidekiq::JobRetry.new(capsule).local(job, json, queue) { ... }`, which
+  records a failed job's retry as Robin would and raises `Handled`, and
+  `Sidekiq::Client.via(pool) { ... }`, inside which `Sidekiq.redis` and
+  the API use that pool too
 - `Sidekiq::JobLogger` (`require "sidekiq/job_logger"`), to subclass or
   call, `Sidekiq::RedisConnection.create`, `Sidekiq::Middleware::Chain.new`,
   and `require "sidekiq/version"`, as gems and apps build on them. Robin's

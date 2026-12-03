@@ -18,6 +18,14 @@ module Sidekiq
       def jobs_key = ::ActiveJob::QueueAdapters::SidekiqAdapter.job_wrapper
     end
     Wrapper.extend(WrapperTesting)
+
+    # Jobs pushed through the wrapper itself
+    # (JobWrapper.set(...).perform_in, as GitLab defers a mail job) name
+    # Sidekiq's wrapper class too, as the adapter's do.
+    module WrapperPushes
+      def client_push(item) = super(item.merge({"class" => ::ActiveJob::QueueAdapters::SidekiqAdapter.job_wrapper}))
+    end
+    Wrapper.singleton_class.prepend(WrapperPushes)
   end
 
   module Job
