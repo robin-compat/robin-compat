@@ -63,6 +63,7 @@ redis, and Apply's request_store).
 | [GOV.UK Publishing API](https://github.com/alphagov/publishing-api) | Sidekiq 8.1, sidekiq-scheduler, sidekiq-unique-jobs, govuk_sidekiq | 3,045 examples, 0 failures | 11 failures | 2026-12-02 |
 | [DfE Apply for teacher training](https://github.com/DFE-Digital/apply-for-teacher-training) | Ruby 4.0, Rails 8.1, Sidekiq 6.5, sentry-sidekiq, yabeda-sidekiq, request_store-sidekiq | 12,083 examples, 99 failures | 1 more, apart from flaky tests | 2026-12-03 |
 | [Lago](https://github.com/getlago/lago-api) | Ruby 4.0, Rails 8.1, Sidekiq 7.3, sidekiq-throttled, activejob-uniqueness, sentry-sidekiq | 45,590 examples, 29 failures | 9 more | 2026-12-03 |
+| [Gumroad](https://github.com/antiwork/gumroad) | Ruby 3.4, Rails 8.1, Sidekiq 7.3, Sidekiq Pro, sidekiq-cron, sidekiq-unique-jobs, rspec-sidekiq | 14,036 examples, 8 failures (its Sidekiq specs, see below) | 11 more | 2026-12-03 |
 
 - **A frozen clock and the scheduled set** (Whitehall, 1 test): Sidekiq
   decides whether a job is for later from `Time.now`, which Timecop and
@@ -81,18 +82,26 @@ redis, and Apply's request_store).
   `finalize!` with a jid, as sidekiq-throttled's fetcher does, and reads
   the jids out of sidekiq-throttled's Redis keys. Robin's limiters keep
   their own keys, and take a job's slot as it runs.
+- **sidekiq-unique-jobs' lock keys** (Gumroad, 11 tests): its specs
+  build `SidekiqUniqueJobs::Key` from a job's digest and read the gem's
+  lock hashes and their TTLs in Redis. Robin's locks are its own keys.
 - **Sidekiq dashboard extensions and sidekiq-unique-jobs' internals**
   (Publishing API, 10 tests): its "Old Locks" dashboard page builds on
   sidekiq-unique-jobs' `Digests` and `Orphans::RubyReaper`, and Robin's
   dashboard doesn't take Sidekiq's extension pages (robin-compat warns
   about both as the app boots).
 
+Gumroad ran the 497 of its 1,925 spec files that touch Sidekiq: those
+under `spec/sidekiq` and `spec/jobs`, and any that name Sidekiq or push
+a job. It installs Sidekiq Pro only with a license, so its run on
+Sidekiq was without Pro, and its run on robin-compat took Pro's code
+paths through robin-compat's stand-in.
+
 ## Not tested
 
 | App | Why |
 |---|---|
 | [Public Lab plots2](https://github.com/publiclab/plots2) | It runs Ruby 2.7 and Rails 5.2, below Robin's Ruby 3.3 and Rails 6.1. |
-| [Gumroad](https://github.com/antiwork/gumroad) | It uses Sidekiq Pro, which needs a license to install, so there's no run on the real Sidekiq to compare with. |
 | [GitLab](https://github.com/gitlabhq/gitlabhq) | Its suite needs Gitaly and other services, and is too big to run on one machine. |
 | [Lobsters](https://github.com/lobsters/lobsters) | It had the sidekiq gem in its Gemfile from 2023 to 2024 but never used it. |
 | [Human Essentials](https://github.com/rubyforgood/human-essentials) | Its last commit with Sidekiq (2021) runs Ruby 2.7 and Sidekiq 6.3, below what Robin and robin-compat support. |
