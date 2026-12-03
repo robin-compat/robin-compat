@@ -40,6 +40,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Under `Sidekiq::Testing`'s fake mode, a job pushed with an `at` that
+  isn't later than now (a bulk push staggered from now, say) lost it.
+  It keeps it, as on Sidekiq.
 - `find_job(nil)` on a sorted set (`Sidekiq::RetrySet.new.find_job(nil)`)
   raised a `NoMethodError`. It finds nothing, as on Sidekiq. Exercism
   looks up jobs by a jid Active Job's test adapter didn't give them.

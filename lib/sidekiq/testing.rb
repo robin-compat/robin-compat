@@ -65,12 +65,10 @@ module Sidekiq
           now = Time.now
           payloads.each do |job|
             job = Robin.load_json(Robin.dump_json(job))
-            # As in Sidekiq, only a job due later keeps its "at"; the rest
-            # count as pushed now.
-            unless job.key?("at") && job.fetch("at") > now.to_f
-              job.delete("at")
-              job["enqueued_at"] = timestamp(now)
-            end
+            # As in Sidekiq, a job pushed with an "at" keeps it (perform_in
+            # and perform_at leave out one that isn't later than now), and
+            # the rest count as pushed now.
+            job["enqueued_at"] = timestamp(now) unless job.key?("at")
             Queues.push(job.fetch("queue"), job.fetch("class"), job)
           end
         elsif inline?

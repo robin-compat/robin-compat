@@ -259,6 +259,17 @@ class TestingTest < RobinCompatTest
     end
   end
 
+  # A job pushed with an "at" keeps it, even one that isn't later than
+  # now, as Gumroad staggers a bulk push from now.
+  def test_fake_mode_keeps_an_at_it_is_given
+    now = Time.now.to_f
+    Sidekiq::Client.push_bulk("class" => HardJob, "args" => [[1], [2]], "at" => [now, now + 60])
+    Sidekiq::Client.push("class" => HardJob, "args" => [3], "at" => now - 30)
+
+    assert_equal [now, now + 60, now - 30], HardJob.jobs.map { |job| job.fetch("at") }
+    assert(HardJob.jobs.none? { |job| job.key?("enqueued_at") })
+  end
+
   # Time.now sets the times, as with Sidekiq, so a test's frozen clock
   # does (Discourse's specs freeze it and match a job's enqueued_at).
   def test_fake_mode_follows_a_frozen_clock
