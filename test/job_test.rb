@@ -34,16 +34,6 @@ module JobTestJobs
   end
 end
 
-# Lets a test fix Robin's clock.
-module JobTestClock
-  class << self
-    attr_accessor :now_ms
-  end
-
-  def now_ms = JobTestClock.now_ms || super
-end
-Robin.singleton_class.prepend(JobTestClock)
-
 class JobTest < RobinCompatTest
   cover "Sidekiq::Job*"
   cover "Sidekiq::JobRetry*"
@@ -210,14 +200,53 @@ class JobTest < RobinCompatTest
   end
 
   def test_wait_counts_from_when_it_is_set
-    JobTestClock.now_ms = Robin.now_ms + 3_600_000
-    setter = HardJob.set(wait: 30)
-    JobTestClock.now_ms = nil
+    later = Time.now + 3600
+    setter = travel_to(later, with_usec: true) { HardJob.set(wait: 30) }
     setter.perform_async(1)
 
-    assert_in_delta Time.now.to_f + 3_630, scheduled.first.last, 2
-  ensure
-    JobTestClock.now_ms = nil
+    assert_equal later.to_f + 30, scheduled.first.last
+  end
+
+  # As on Sidekiq, a job's time counts from Time.now, which apps' tests
+  # freeze (email-alert-api's compare it exactly), not the system clock.
+  def test_scheduling_counts_from_time_now
+    now = Time.at(2_000_000_000, 250, :millisecond)
+    travel_to(now, with_usec: true) do
+      HardJob.perform_in(60, 1)
+      HardJob.set(wait: 120).perform_async(2)
+      HardJob.set(wait_until: 180).perform_async(3)
+      HardJob.set(queue: "critical").perform_at(Time.at(2_000_000_240, 500, :millisecond), 4)
+    end
+    now = now.to_f
+
+    assert_equal [[[1], now + 60], [[2], now + 120], [[3], now + 180], [[4], Time.at(2_000_000_240, 500, :millisecond).to_f]],
+      scheduled.map { |job, at| [job["args"], at] }
+  end
+
+  # As Sidekiq tells them apart: under 1,000,000,000 is an interval in
+  # seconds, and from it an epoch time.
+  def test_an_interval_or_an_epoch_time
+    travel_to(Time.at(2_000_000_000)) do
+      HardJob.perform_in(999_999_999.5, 1)
+      HardJob.perform_in(1_000_000_000, 2)
+    end
+
+    assert_equal [[[1], 2_999_999_999.5]], scheduled.map { |job, at| [job["args"], at] }
+    assert_equal [[2]], queued.map { |job| job["args"] }
+  end
+
+  # A time that isn't later than now pushes the job to its queue at once,
+  # as on Sidekiq, and leaves a setter's own time as it was.
+  def test_a_time_not_later_than_now_pushes_at_once
+    travel_to(Time.at(2_000_000_000)) do
+      HardJob.perform_in(0, 1)
+      HardJob.perform_at(Time.at(1_999_999_999), 2)
+      HardJob.set(wait_until: Time.at(1_999_999_000)).perform_async(3)
+      HardJob.set(wait: 60).perform_in(-1, 4)
+    end
+
+    assert_equal [[3], [2], [1]], queued.map { |job| job["args"] }
+    assert_equal [[[4], 2_000_000_060.0]], scheduled.map { |job, at| [job["args"], at] }
   end
 
   def test_perform_inline_keeps_a_jobs_own_payload

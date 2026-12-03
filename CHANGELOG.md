@@ -34,6 +34,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `find_job(nil)` on a sorted set (`Sidekiq::RetrySet.new.find_job(nil)`)
   raised a `NoMethodError`. It finds nothing, as on Sidekiq. Exercism
   looks up jobs by a jid Active Job's test adapter didn't give them.
+- `perform_in`, `perform_at`, `set(wait:)`, `set(wait_until:)` and
+  `Sidekiq::Client.enqueue_in` work out when a job runs from `Time.now`,
+  as Sidekiq does, rather than the system clock, so a test that freezes
+  or travels in time (`freeze_time`, Timecop) gets the time it expects.
+  A time that isn't later than now pushes the job to its queue at once,
+  as on Sidekiq. GOV.UK's email-alert-api compares the time exactly.
 
 ## [0.2.0] - 2026-12-02
 

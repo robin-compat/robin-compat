@@ -22,7 +22,8 @@ module Sidekiq
       def enqueue_in(interval, klass, *args) = klass.perform_in(interval, *args)
 
       def enqueue_to_in(queue, interval, klass, *args)
-        klass.client_push({"queue" => queue, "class" => klass, "args" => args, "at" => interval})
+        # (Robin's client leaves out an "at" of nil.)
+        klass.client_push({"queue" => queue, "class" => klass, "args" => args, "at" => Job.at(interval)})
       end
 
       # A pool as Robin's client takes it.

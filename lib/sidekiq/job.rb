@@ -29,6 +29,17 @@ module Sidekiq
         @default_options = options.to_h { |k, v| [k.to_s, v] }.freeze
       end
 
+      # When a job pushed with +interval+ runs, as Sidekiq works it out:
+      # +interval+ seconds from Time.now (which apps' tests freeze), or an
+      # epoch time. nil when that isn't later than now: Sidekiq pushes such
+      # a job to its queue at once.
+      def at(interval)
+        interval = interval.to_f
+        now = Time.now.to_f
+        at = (interval < 1_000_000_000) ? now + interval : interval
+        at if at > now
+      end
+
       def included(base)
         base.include(Robin::Job)
         base.include(InstanceMethods)
@@ -135,8 +146,10 @@ module Sidekiq
 
       def set(options) = Setter.new(self, options)
 
-      # perform_async, perform_in and perform_at are Robin::Job's (pushing
-      # through client_push below).
+      # perform_async is Robin::Job's (pushing through client_push below).
+
+      def perform_in(interval, *) = Setter.new(self, {}).perform_in(interval, *)
+      alias_method :perform_at, :perform_in
 
       def perform_inline(*) = Setter.new(self, {}).perform_inline(*)
       alias_method :perform_sync, :perform_inline
@@ -177,18 +190,13 @@ module Sidekiq
         set(options)
       end
 
-      # +wait+ is resolved now (so a reused setter keeps its time);
-      # +sync: true+ runs the job inline.
+      # +wait_until+ (or +wait+) is resolved now, as Sidekiq resolves it (so
+      # a reused setter keeps its time); +sync: true+ runs the job inline.
       def set(options)
         options = Job.stringify(options)
-        if (wait = options.delete("wait"))
-          options["at"] = Robin::Client.timestamp_ms(wait)
-        end
-        if (wait_until = options.delete("wait_until"))
-          options["at"] = wait_until
-        end
+        interval = options.delete("wait_until") || options.delete("wait")
         @options.merge!(options)
-        self
+        at(interval) # (nil, without either, is no later than now)
       end
 
       def perform_async(*args)
@@ -197,9 +205,7 @@ module Sidekiq
         @klass.client_push(@options.merge({"class" => @klass, "args" => args}))
       end
 
-      def perform_in(interval, *args)
-        @klass.client_push(@options.merge({"class" => @klass, "args" => args, "at" => interval}))
-      end
+      def perform_in(interval, *) = at(interval).perform_async(*)
       alias_method :perform_at, :perform_in
 
       # Runs the job now, in this thread, through the client and server
@@ -233,6 +239,16 @@ module Sidekiq
       def perform_bulk(args, **options)
         Client.new(pool: @options["pool"] || @klass.sidekiq_pool)
           .push_bulk(@options.except("pool").merge(options, {"class" => @klass, "args" => args}))
+      end
+
+      private
+
+      # Sets when the job runs, as Sidekiq's setter does: a time that isn't
+      # later than now leaves it as it was.
+      def at(interval)
+        at = Job.at(interval)
+        @options["at"] = at if at
+        self
       end
     end
   end

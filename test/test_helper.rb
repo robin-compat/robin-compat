@@ -32,6 +32,11 @@ rescue LoadError
   end
 end
 
+# travel_to and freeze_time, which apps' tests set Time.now with.
+require "active_support"
+require "active_support/testing/time_helpers"
+Minitest::Test.include(ActiveSupport::Testing::TimeHelpers)
+
 # assert_roundtrips (test/support/roundtrips.rb), as in the robin gem's tests.
 require_relative "support/roundtrips"
 Minitest::Test.include(RoundTrips::Assertions)

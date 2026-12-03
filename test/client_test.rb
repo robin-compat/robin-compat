@@ -103,6 +103,18 @@ class ClientTest < RobinCompatTest
     assert_equal [[[3], "default"], [[4], "low"]], scheduled.map { |job, _| job.values_at("args", "queue") }
   end
 
+  # From Time.now, as on Sidekiq, and at once when that time has come.
+  def test_enqueue_in_counts_from_time_now
+    now = Time.at(2_000_000_000, 250, :millisecond)
+    travel_to(now, with_usec: true) do
+      Sidekiq::Client.enqueue_to_in("low", 120, ClientTestJob, 1)
+      Sidekiq::Client.enqueue_to_in("low", 0, ClientTestJob, 2)
+    end
+
+    assert_equal [[[1], now.to_f + 120]], scheduled.map { |job, at| [job["args"], at] }
+    assert_equal [[2]], queued("low").map { |j| j["args"] }
+  end
+
   def test_pools
     other = other_config
     Sidekiq::Client.new(pool: Sidekiq::RedisConnection::Pool.new(other.redis_pool)).push("class" => "ClientTestJob", "args" => [])
