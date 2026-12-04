@@ -94,6 +94,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Iterable jobs (`Sidekiq::IterableJob`) follow Sidekiq's lifecycle:
+  `on_stop` runs whenever iterating stops, before `on_complete` too, and
+  `throw :abort` ends the job as done (`throw :abort, false` stops it,
+  to go on later). Bike Index's catalog sync releases its lock in
+  `on_stop` and aborts with `throw :abort`.
 - Robin's default logger is a `Sidekiq::Logger`, as Sidekiq's is. A
   logger of the app's own is left as it is.
 - `Sidekiq::JobRetry::Skip` is a `Handled`, as on Sidekiq (it was

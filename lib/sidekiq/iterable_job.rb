@@ -24,6 +24,43 @@ module Sidekiq
       def self.included(base)
         base.include(Robin::IterableJob)
         base.include(Job)
+        base.include(Lifecycle)
+      end
+
+      # Sidekiq's lifecycle over Robin's: on_stop runs whenever iterating
+      # stops, before on_complete too, and an iteration may end the job
+      # with throw :abort (done: on_stop, on_complete), or throw :abort,
+      # false (stopped, to go on later). Robin calls on_stop only for a
+      # job it stops, and doesn't catch :abort.
+      module Lifecycle
+        def perform(*args)
+          # (On the instance, so it comes before the class's own hooks.)
+          extend(StopBeforeComplete)
+
+          completed = catch(:abort) do
+            super
+            return
+          end
+          raise "Unexpected thrown value: #{completed.inspect}" unless [nil, true, false].include?(completed)
+
+          config = self.class.robin_config
+          key = config.key("iter", jid)
+          if completed == false
+            requeue(config, key, nil, "aborted")
+            on_stop
+          else
+            drop_state(config, key, nil)
+            on_complete
+          end
+        end
+      end
+
+      # The job's on_complete runs its on_stop first, as Sidekiq's does.
+      module StopBeforeComplete
+        def on_complete
+          on_stop
+          super
+        end
       end
 
       # The job's arguments.

@@ -196,6 +196,30 @@ module IterableTestJobs
 
     def events = @events ||= []
   end
+
+  # Records its hooks, and stops as its argument says: throw :abort
+  # (done), throw :abort, false (stopped) or with another value.
+  class Stopping
+    include Sidekiq::IterableJob
+
+    def build_enumerator(_how, cursor:) = array_enumerator([1, 2, 3], cursor: cursor)
+
+    def each_iteration(item, how)
+      events << item
+      case how
+      when "abort" then throw :abort if item == 2
+      when "done" then throw :abort, true if item == 2
+      when "pause" then throw :abort, false if item == 2
+      when "odd" then throw :abort, :odd
+      end
+    end
+
+    def on_stop = events << :stop
+
+    def on_complete = events << :complete
+
+    def events = @events ||= []
+  end
 end
 
 class IterableJobTest < RobinCompatTest
@@ -211,6 +235,7 @@ class IterableJobTest < RobinCompatTest
 
     assert_operator ancestors.index(Sidekiq::Job::InstanceMethods), :<, ancestors.index(Robin::IterableJob)
     assert_operator ancestors.index(Robin::IterableJob), :<, ancestors.index(Sidekiq::Job::Iterable)
+    assert_operator ancestors.index(Sidekiq::Job::Iterable::Lifecycle), :<, ancestors.index(Robin::IterableJob)
     # As in Sidekiq, it's a Sidekiq::Job: apps check (HCB's schedule spec
     # does).
     assert_operator klass, :<, Sidekiq::Job
@@ -230,6 +255,43 @@ class IterableJobTest < RobinCompatTest
 
     assert_equal [[:start, "terms"], 1, 2, :complete], job.events
     assert_empty skipped.events
+  end
+
+  # As in Sidekiq, on_stop runs whenever iterating stops, before
+  # on_complete too, and throw :abort ends the job (done), or with false
+  # stops it to go on later.
+  def test_sidekiqs_lifecycle
+    # (Each with state from an earlier run, as a resumed job has.)
+    %w[abort done].each { |how| redis("HSET", config.key("iter", "it-#{how}"), "cursor", '{"c":null}', "iterations", "0") }
+    done, aborted, finished, paused = %w[all abort done pause].map do |how|
+      job = IterableTestJobs::Stopping.new
+      job.jid = "it-#{how}"
+      job.perform(how)
+      job
+    end
+
+    assert_equal [1, 2, 3, :stop, :complete], done.events
+    assert_equal [1, 2, :stop, :complete], aborted.events
+    assert_equal [1, 2, :stop, :complete], finished.events
+    assert_equal [1, 2, :stop], paused.events
+    assert_equal 0, redis("EXISTS", config.key("iter", "it-abort"), config.key("iter", "it-done"))
+    assert_equal({"c" => 0}, JSON.parse(redis("HGET", config.key("iter", "it-pause"), "cursor")))
+    error = assert_raises(RuntimeError) { IterableTestJobs::Stopping.new.perform("odd") }
+    assert_equal "Unexpected thrown value: :odd", error.message
+  end
+
+  # Run by Robin, a job stopped with throw :abort, false goes back on its
+  # queue, to go on later.
+  def test_a_job_stopped_with_abort_false_is_requeued
+    log = StringIO.new
+    config.logger = Logger.new(log)
+    job = IterableTestJobs::Stopping.new
+    job.jid = "it-requeued"
+    job.robin_payload = {"class" => IterableTestJobs::Stopping.name, "args" => ["pause"], "jid" => "it-requeued", "queue" => "rows"}
+    job.perform("pause")
+
+    assert_equal [["pause"]], redis("LRANGE", key("queue:rows"), 0, -1).map { |raw| JSON.parse(raw).fetch("args") }
+    assert_includes log.string, "IterableTestJobs::Stopping jid=it-requeued aborted after 1 iterations; requeued"
   end
 
   def test_helpers
