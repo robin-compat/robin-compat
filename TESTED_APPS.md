@@ -37,6 +37,11 @@ are the final ones.
 | [Alaveteli](https://github.com/mysociety/alaveteli) | Sidekiq 6.5, sidekiq-limit_fetch | 10,193 examples, 89 failures | the same, apart from date specs run across midnight | 2026-12-03 |
 | [Loomio](https://github.com/loomio/loomio) | Ruby 4.0, Rails 8.0, Sidekiq 7.3, sentry-sidekiq | 1,332 runs, 0 failures | the same | 2026-12-03 |
 | [GitLab](https://github.com/gitlabhq/gitlabhq) | Rails 8.0, Sidekiq 7.3 (vendored), sidekiq-cron, gitlab-sidekiq-fetcher, sentry-sidekiq | 2,542 examples, 89 failures (its Sidekiq specs, see below) | the same | 2026-12-03 |
+| [GOV.UK link-checker-api](https://github.com/alphagov/link-checker-api) | Sidekiq 8.1, sidekiq-scheduler, sidekiq-unique-jobs, govuk_sidekiq, rspec-sidekiq | 192 examples, 0 failures | the same | 2026-12-03 |
+| [GOV.UK search-api](https://github.com/alphagov/search-api) | Sidekiq 8.1, sidekiq-limit_fetch, govuk_sidekiq, sentry-sidekiq | 1,078 examples, 0 failures | the same | 2026-12-03 |
+| [Claim for Crown Court Defence](https://github.com/ministryofjustice/Claim-for-Crown-Court-Defence) | Ruby 3.4, Rails 8.1, Sidekiq 8.0, sidekiq-scheduler, sidekiq-failures, sentry-sidekiq | 12,324 examples, 3 failures | the same | 2026-12-03 |
+| [Bike Index](https://github.com/bikeindex/bike_index) | Ruby 4.0, Rails 8.1, Sidekiq 8.1, sidekiq-failures, sidekiq-logstash, rspec-sidekiq | 9,516 examples, 6 failures | the same, apart from flaky tests | 2026-12-03 |
+| [Coursemology](https://github.com/Coursemology/coursemology2) | Ruby 3.3, Rails 8.1, Sidekiq 7.3, sidekiq-cron | 973 examples, 0 failures (its job specs, see below) | the same | 2026-12-03 |
 | [DfE Register trainee teachers](https://github.com/DFE-Digital/register-trainee-teachers) | Ruby 4.0, Rails 8.1, Sidekiq 6.5, sidekiq-cron | 7,643 examples, 15 failures | the same | 2026-12-02 |
 | [DfE Teaching Vacancies](https://github.com/DFE-Digital/teaching-vacancies) | Ruby 4.0, Rails 8.0, Sidekiq 6.5, sidekiq-cron, sidekiq-limit_fetch | 4,826 examples, 81 failures | the same, apart from browser flakes | 2026-12-02 |
 
@@ -91,6 +96,14 @@ redis, and Apply's request_store).
   sidekiq-unique-jobs' `Digests` and `Orphans::RubyReaper`, and Robin's
   dashboard doesn't take Sidekiq's extension pages (robin-compat warns
   about both as the app boots).
+
+Coursemology ran its 73 spec files that run jobs or name Sidekiq,
+without its feature specs (they need its Keycloak server). Its specs
+drive Sidekiq's processor themselves, which they did on robin-compat's,
+and its run on robin-compat set `Sidekiq.compatible_with = "7.3"`.
+sentry-sidekiq (search-api, Claim for Crown Court Defence) and
+sidekiq-logstash (Bike Index) ran too, without their dependency on the
+real Sidekiq.
 
 GitLab ran its 135 spec files that name Sidekiq, and those of its
 worker concerns, without Gitaly (the specs that need it fail on both
