@@ -118,6 +118,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A `Sidekiq::Work` an app builds (as search-api's specs do) gave its
+  payload as JSON. It gives it as built, as on Sidekiq.
 - A module an app prepends to `Sidekiq::Job::ClassMethods` (GitLab's
   check on `perform_async` inside a transaction) was skipped when the
   class methods were extended before Robin's, as

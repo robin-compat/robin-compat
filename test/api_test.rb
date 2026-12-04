@@ -559,6 +559,17 @@ class ApiTest < RobinCompatTest
     assert_same Sidekiq::WorkSet, Sidekiq::Workers
   end
 
+  # A Work an app builds (as search-api's specs do) gives its payload as
+  # given, as on Sidekiq.
+  def test_a_work_built_by_hand_keeps_its_payload
+    work = Sidekiq::Work.new("host:1", "t1", {"queue" => "q", "payload" => {"class" => "Job"}})
+
+    assert_equal({"class" => "Job"}, work.payload)
+    assert_equal "Job", work.job.klass
+    assert_nil Sidekiq::Work.new("host:1", "t1", {}).payload
+    assert_equal({"payload" => "{}"}, Sidekiq::Work.with_json_payload({"payload" => "{}"}))
+  end
+
   # Sidekiq 7's work, a Hash: Sidekiq 7.0 and 7.1 yield it, 7.2 and 7.3
   # deprecate it, and 8.0 drops it.
   def test_work_is_also_sidekiq_7s_hash

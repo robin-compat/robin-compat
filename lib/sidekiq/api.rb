@@ -338,12 +338,20 @@ module Sidekiq
       Time.at((at < SECONDS_BELOW) ? at : Rational(at, 1000))
     end
 
+    # +hash+ (Robin's record of a job at work) with the job as JSON, as
+    # Sidekiq's records hold it.
+    def self.with_json_payload(hash)
+      raw = hash.fetch("payload")
+      raw.instance_of?(String) ? hash : hash.merge({"payload" => Robin.dump_json(raw)})
+    end
+
     # Any epoch time below this is in seconds (until the year 5138), and
     # any above it in milliseconds (since 1973).
     SECONDS_BELOW = 100_000_000_000
 
-    # The job's JSON.
-    def payload = @payload ||= (raw = @hash.fetch("payload")).instance_of?(String) ? raw : Robin.dump_json(raw)
+    # The job's JSON, as WorkSet gives it (what the Work was built with,
+    # as Sidekiq's: a Hash an app's test builds one with stays a Hash).
+    def payload = @hash["payload"]
 
     def job = JobRecord.new(payload, queue)
 
@@ -358,7 +366,7 @@ module Sidekiq
       return to_enum unless block
 
       works = []
-      super { |identity, tid, hash| works << [identity, tid, Work.new(identity, tid, hash)] }
+      super { |identity, tid, hash| works << [identity, tid, Work.new(identity, tid, Work.with_json_payload(hash))] }
       works.sort_by { |*, work| work.run_at }.each { |args| block.call(*args) }
     end
 
