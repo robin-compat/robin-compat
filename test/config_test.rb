@@ -113,6 +113,15 @@ class ConfigTest < RobinCompatTest
     assert_equal [:started], seen
   end
 
+  # Sidekiq's default error handler is Robin's, so taking it out (as
+  # sidekiq-logstash does) takes Robin's out.
+  def test_the_default_error_handler
+    assert_same Robin::Config::DEFAULT_ERROR_HANDLER, Sidekiq::Config::ERROR_HANDLER
+    sidekiq.error_handlers.delete(Sidekiq::Config::ERROR_HANDLER)
+
+    assert_empty config.error_handlers
+  end
+
   def test_lifecycle_events
     sidekiq.on(:startup) { :started }
 

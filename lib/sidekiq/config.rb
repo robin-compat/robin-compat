@@ -7,6 +7,11 @@ module Sidekiq
   # with Sidekiq's names. Anything it doesn't translate goes straight to
   # the Robin::Config underneath (+robin+).
   class Config < SimpleDelegator
+    # The error handler a config starts with: Robin's, which logs the
+    # error. Apps take it out (config.error_handlers.delete, as
+    # sidekiq-logstash does) to log errors their own way.
+    ERROR_HANDLER = Robin::Config::DEFAULT_ERROR_HANDLER
+
     # config[:name] keys and the Robin settings they read and write.
     SETTINGS = {
       concurrency: :concurrency, timeout: :timeout, max_retries: :max_retries,

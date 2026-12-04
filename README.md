@@ -102,6 +102,10 @@ keeps working as written:
   tests that promote due retries call it. Robin's server moves due jobs
   itself, so `Sidekiq::Scheduled::Poller` is there to build on, not to
   run
+- `Sidekiq::Processor` (`require "sidekiq/processor"`), which runs a job
+  Sidekiq's fetch gave (`processor.send(:process, unit)`), or fetches
+  and runs jobs on its own thread (`start`, `terminate`), through Robin's
+  server path, as apps' tests drive one
 - `Sidekiq::JobRetry.new(capsule).local(job, json, queue) { ... }`, which
   records a failed job's retry as Robin would and raises `Handled`, and
   `Sidekiq::Client.via(pool) { ... }`, inside which `Sidekiq.redis` and

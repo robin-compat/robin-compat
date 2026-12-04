@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `require "sidekiq/processor"`: `Sidekiq::Processor`, on Robin's
+  processor, for apps' tests that drive one: given a job Sidekiq's fetch
+  gave, it runs it through Robin's server path on the caller's thread,
+  and started, it fetches and runs jobs on a thread of its own.
+  Coursemology's specs run their jobs this way.
+- `Sidekiq::Config::ERROR_HANDLER`, Robin's default error handler, which
+  sidekiq-logstash takes out as the server starts. Bike Index's server
+  raised a `NameError` on it.
 - `Sidekiq::TransactionAwareClient`, and a job class's `client_class`
   option: a job pushed with it inside an Active Record transaction waits
   for the transaction to commit (on Robin's transactional push, from
