@@ -164,6 +164,28 @@ module SidekiqUniqueJobs
     end
   end
 
+  # What the gem's testing file (sidekiq_unique_jobs/testing) adds to
+  # Sidekiq's fake mode: clearing a class's jobs releases their locks,
+  # and clearing all jobs deletes every lock, so a job a test pushed
+  # doesn't keep a later test's twin out.
+  module Testing
+    # On job classes.
+    module Clear
+      def clear
+        jobs.each { |job| Unlockable.unlock(job) }
+        super
+      end
+    end
+
+    # On Sidekiq::Job (and Sidekiq::Worker).
+    module ClearAll
+      def clear_all
+        super
+        Digests.new.delete_by_pattern("*", count: 10_000)
+      end
+    end
+  end
+
   # Robin takes and releases the locks itself, so the gem's client
   # middleware does nothing, and so does its server middleware in Robin's
   # server. Under Sidekiq::Testing, where Robin's server middleware

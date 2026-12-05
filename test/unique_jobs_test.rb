@@ -490,10 +490,79 @@ class UniqueJobsTest < RobinCompatTest
     assert_equal "[:fake, SidekiqUniqueJobs::RSpec::Matchers]\n", out
   end
 
+  # With it, clearing a class's jobs in fake mode releases their locks,
+  # and clearing all jobs deletes every lock, as Octobox's tests count on
+  # after each test.
+  def test_its_testing_file_releases_locks_as_jobs_are_cleared
+    code = <<~RUBY
+      require "sidekiq_unique_jobs/testing"
+      Robin.config.redis = {url: #{REDIS_URL.dump}}
+      Robin.config.internal_key_prefix = #{key("sub:robin:").dump}
+      class Locked
+        include Sidekiq::Job
+        sidekiq_options lock: :until_executed
+      end
+      locks = -> { Robin.config.redis { |c| c.call("KEYS", #{key("sub:robin:unique:*").dump}).size } }
+      Locked.perform_async(1)
+      Locked.perform_async(2)
+      before = locks.call
+      Locked.clear
+      Locked.perform_async(1)
+      Sidekiq::Worker.clear_all
+      p [before, Locked.perform_async(1).nil?, locks.call]
+    RUBY
+    out, status = Open3.capture2e(RbConfig.ruby, "-I", File.expand_path("../lib", __dir__), "-e", code)
+
+    assert_predicate status, :success?, out
+    assert_equal "[2, false, 1]\n", out.lines.last
+  end
+
+  # Clearing a class's jobs releases the locks each holds, then clears
+  # them.
+  def test_clear_releases_the_jobs_locks
+    UntilExecuted.perform_async(1)
+    UntilExecuted.perform_async(2)
+    ByLockArgs.perform_async(3)
+    calls = []
+    jobs = [1, 2].map { |n| {"class" => UntilExecuted.name, "queue" => "u", "args" => [n], "jid" => redis("GET", key("robin:unique:#{Robin::Unique.digest(UntilExecuted.name, "u", [n])}"))} }
+    klass = Class.new { define_method(:clear) { calls << :cleared } }
+    klass.prepend(SidekiqUniqueJobs::Testing::Clear)
+    cleared = klass.new
+    cleared.define_singleton_method(:jobs) { jobs }
+
+    assert_equal [:cleared], cleared.clear
+    assert_equal 1, redis("KEYS", key("robin:unique:*")).size
+    assert_equal [:cleared], calls
+  end
+
+  def test_clear_all_deletes_every_lock_after_clearing
+    UntilExecuted.perform_async(1)
+    ByLockArgs.perform_async(3)
+    order = []
+    locks = -> { redis("KEYS", key("robin:unique:*")).size }
+    cleared = Object.new
+    cleared.define_singleton_method(:clear_all) { order << locks.call }
+    cleared.singleton_class.prepend(SidekiqUniqueJobs::Testing::ClearAll)
+
+    assert_equal 2, cleared.clear_all
+    assert_equal [2], order
+    assert_empty redis("KEYS", key("robin:unique:*"))
+  end
+
   def test_its_web_file_loads
     load File.expand_path("../lib/sidekiq_unique_jobs/web.rb", __dir__)
 
     assert_includes @log.string, "sidekiq_unique_jobs/web: Robin's dashboard doesn't show unique job locks"
+  end
+
+  # It loads Sidekiq::Web, as the gem's does: Ruby Toolbox's routes
+  # require only it before mounting the dashboard.
+  def test_its_web_file_loads_sidekiq_web
+    code = 'require "sidekiq_unique_jobs/web"; p defined?(Sidekiq::Web)'
+    out, status = Open3.capture2e(RbConfig.ruby, "-I", File.expand_path("../lib", __dir__), "-e", code)
+
+    assert_predicate status, :success?, out
+    assert_equal "\"constant\"\n", out.lines.last
   end
 
   def with_marking

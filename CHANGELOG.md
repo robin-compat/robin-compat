@@ -123,6 +123,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Under sidekiq-unique-jobs' testing file, clearing a class's jobs in
+  fake mode releases their locks, and clearing all jobs deletes every
+  lock, as the gem's does. Octobox clears its jobs after each test, and
+  a lock left behind kept a later test's job out.
+- `require "sidekiq_unique_jobs/web"` loads `Sidekiq::Web`, as the gem's
+  does. Ruby Toolbox's routes require only it before mounting the
+  dashboard.
 - A `Sidekiq::Work` an app builds (as search-api's specs do) gave its
   payload as JSON. It gives it as built, as on Sidekiq.
 - A module an app prepends to `Sidekiq::Job::ClassMethods` (GitLab's
