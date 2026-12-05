@@ -218,6 +218,12 @@ module Sidekiq
         Sidekiq.logger.debug { "enqueued #{@name}: #{@message}" }
       end
 
+      # sidekiq-cron 1's spellings, which Panoptes' specs call.
+      alias_method :should_enque?, :should_enqueue?
+      alias_method :remove_previous_enques, :remove_previous_enqueues
+      alias_method :test_and_enque_for_time!, :test_and_enqueue_for_time!
+      alias_method :enque!, :enqueue!
+
       def is_active_job?(klass = nil) # rubocop:disable Naming/PredicatePrefix -- sidekiq-cron's name
         return true if @active_job
 

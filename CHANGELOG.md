@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   page (Octobox) raised a `NameError` on it.
 - `Sidekiq::Web.enable` and `disable`, Sidekiq 6.5's, as Avalon turns
   sessions off.
+- sidekiq-cron 1's spellings of `Sidekiq::Cron::Job`'s methods:
+  `should_enque?`, `enque!`, `test_and_enque_for_time!` and
+  `remove_previous_enques`, which Panoptes' specs call.
 - `require "sidekiq/processor"`: `Sidekiq::Processor`, on Robin's
   processor, for apps' tests that drive one: given a job Sidekiq's fetch
   gave, it runs it through Robin's server path on the caller's thread,

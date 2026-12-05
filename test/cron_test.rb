@@ -548,6 +548,18 @@ class SidekiqCronTest < RobinCompatTest
     assert_equal ["2030-01-01T12:00:00Z", "2030-01-01T12:01:00Z"], redis("ZRANGEBYSCORE", key("cron_job:default:report:enqueued"), T.to_f - 60, "+inf")
   end
 
+  # sidekiq-cron 1's spellings are the same methods.
+  def test_sidekiq_cron_1_names
+    {should_enque?: :should_enqueue?, remove_previous_enques: :remove_previous_enqueues,
+     test_and_enque_for_time!: :test_and_enqueue_for_time!, enque!: :enqueue!}.each do |old, new|
+      assert_equal Sidekiq::Cron::Job.instance_method(new), Sidekiq::Cron::Job.instance_method(old)
+    end
+    due = saved
+
+    assert_true due.should_enque?(T)
+    assert_false due.should_enque?(T)
+  end
+
   def test_should_enqueue_skips_disabled_late_and_already_enqueued_ticks
     assert_false job("status" => "disabled").should_enqueue?(T)
     hourly = job("name" => "hourly", "cron" => "0 * * * *", "status" => "enabled")
