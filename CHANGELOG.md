@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `Sidekiq::WebHelpers::SAFE_QPARAMS`, which dashboard extensions add
+  their query parameters to as they load. sidekiq-status's dashboard
+  page (Octobox) raised a `NameError` on it.
+- `Sidekiq::Web.enable` and `disable`, Sidekiq 6.5's, as Avalon turns
+  sessions off.
 - `require "sidekiq/processor"`: `Sidekiq::Processor`, on Robin's
   processor, for apps' tests that drive one: given a job Sidekiq's fetch
   gave, it runs it through Robin's server path on the caller's thread,

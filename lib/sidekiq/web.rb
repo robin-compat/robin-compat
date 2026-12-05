@@ -4,6 +4,13 @@ require "sidekiq"
 require "robin/web"
 
 module Sidekiq
+  # Sidekiq's dashboard helpers. Dashboard extensions add their query
+  # parameters to SAFE_QPARAMS as they load (sidekiq-status does), though
+  # Robin's dashboard doesn't show their pages.
+  module WebHelpers
+    SAFE_QPARAMS = %w[page direction only] # rubocop:disable Style/MutableConstant -- extensions push to it
+  end
+
   # Robin's dashboard where Sidekiq's was mounted:
   #
   #   mount Sidekiq::Web => "/sidekiq"       # Rails routes
@@ -103,6 +110,12 @@ module Sidekiq
       # Sessions and CSRF settings: Robin's dashboard needs no session.
       def set(*)
       end
+
+      # Sidekiq 6.5's: set each setting to true or false (Avalon disables
+      # :sessions).
+      def enable(*settings) = settings.each { |setting| set(setting, true) }
+
+      def disable(*settings) = settings.each { |setting| set(setting, false) }
 
       def sessions=(_value)
       end

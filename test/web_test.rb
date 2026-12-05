@@ -162,6 +162,21 @@ class WebTest < RobinCompatTest
     assert_nil Sidekiq::Web.public_send(:sessions=, false)
   end
 
+  # Sidekiq 6.5's enable and disable set each setting, as Avalon turns
+  # sessions off.
+  def test_enable_and_disable_set_each_setting
+    calls = []
+    Sidekiq::Web.singleton_class.alias_method(:original_set, :set)
+    Sidekiq::Web.define_singleton_method(:set) { |*args| calls << args }
+    Sidekiq::Web.disable(:sessions, :protection)
+    Sidekiq::Web.enable(:sessions)
+
+    assert_equal [[:sessions, false], [:protection, false], [:sessions, true]], calls
+  ensure
+    Sidekiq::Web.singleton_class.alias_method(:set, :original_set)
+    Sidekiq::Web.singleton_class.remove_method(:original_set)
+  end
+
   def test_options_can_be_set_first
     Sidekiq::Web[:a] = 1
 
@@ -262,6 +277,12 @@ class WebTest < RobinCompatTest
 
     assert_includes @log.string, "Sidekiq::Web.register(WebTest::Tagger) does nothing on Robin; see Robin::Web.register"
     assert_includes @log.string, "Sidekiq::Web.register(other)"
+  end
+
+  # Extensions add their query parameters, as sidekiq-status does.
+  def test_safe_query_params_take_an_extensions
+    assert_equal %w[page direction only], Sidekiq::WebHelpers::SAFE_QPARAMS
+    refute_predicate Sidekiq::WebHelpers::SAFE_QPARAMS, :frozen?
   end
 
   def test_custom_job_info_rows_warn
