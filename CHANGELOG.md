@@ -112,6 +112,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Outside Robin's server in a Rails app, `Sidekiq.logger` (and a job's
+  `logger`) is a `Sidekiq::Logger`, as on Sidekiq, that hands each line
+  to `Rails.logger`, so lines still go where Rails sends them. It was
+  `Rails.logger` itself, which PlanningAlerts' Sorbet signature and
+  Publishing API's `expect_any_instance_of(Sidekiq::Logger)` refused.
 - `Sidekiq.compatible_with` before 7.0 warns about a job's arguments
   that aren't JSON-native and pushes it, as Sidekiq 6.5 does by default,
   rather than raising. Panoptes passes a `Time`.
