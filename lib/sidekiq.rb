@@ -228,6 +228,10 @@ module Sidekiq
   %i[BaseReliableFetch ReliableFetch SemiReliableFetch].each { |name| autoload name, "sidekiq/reliable_fetch" }
   autoload :InterruptionsExhausted, "sidekiq/interruptions_exhausted"
 
+  # Sidekiq 6's delay extensions (see sidekiq/extensions.rb), which apps
+  # written for it enable as they boot.
+  autoload :Extensions, "sidekiq/extensions"
+
   # A server runs sidekiq-cron's jobs (Cron.boot) if the app uses
   # Sidekiq::Cron, has its schedule file or has its jobs in Redis.
   CRON_START = -> { Cron.boot(Robin.config) if cron? }
