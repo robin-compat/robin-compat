@@ -39,6 +39,7 @@ are the final ones.
 | [Feedbin](https://github.com/feedbin/feedbin) | 24k | Sidekiq 8.0 | 1,972 runs, 1 failure, and 51 system tests | the same | 2026-11-26 |
 | [DfE Teaching Vacancies](https://github.com/DFE-Digital/teaching-vacancies) | 23k | Ruby 4.0, Rails 8.0, Sidekiq 6.5, sidekiq-cron, sidekiq-limit_fetch | 4,826 examples, 81 failures | the same, apart from browser flakes | 2026-12-02 |
 | [DocuSeal](https://github.com/docusealco/docuseal) | 20k | Sidekiq 8.1 | 247 examples, 0 failures | the same | 2026-11-26 |
+| [Avalon](https://github.com/avalonmediasystem/avalon) | 18k | Ruby 4.0, Rails 8.0, Sidekiq 6.5, sidekiq-cron, activejob-uniqueness | 1,363 examples, 44 failures (its job specs, see below) | the same, and its jobs run on its job server | 2026-12-05 |
 | [diaspora\*](https://github.com/diaspora/diaspora) | 16k | Ruby 3.3, Rails 6.1, Sidekiq 7.3, sidekiq-cron | 4,074 examples, 0 failures | the same | 2026-11-26 |
 | [Manyfold](https://github.com/manyfold3d/manyfold) | 15k | Sidekiq 8.1, sidekiq-cron, gitlab-sidekiq-fetcher | 2,589 examples, 1 failure | the same, and its worker runs | 2026-12-02 |
 | [GOV.UK Content Publisher](https://github.com/alphagov/content-publisher) | 9k | Sidekiq 6.5, govuk_sidekiq | 1,547 examples, 14 failures | 12 failures, none of them robin-compat's | 2026-11-29 |
@@ -143,6 +144,15 @@ GitLab's patches of Sidekiq's internals). It ran on robin after 0.2.0:
 GitLab's client middleware needs the job's class as the push gave it,
 and stops pushes by returning false, which robin 0.2.0 doesn't follow.
 
+Avalon's specs run its jobs with Active Job's test adapter, so its run
+took the 45 of its 163 spec files that enqueue or run jobs, with its
+jobs and routing specs, after a full run on Sidekiq (2,870 examples,
+11 hours, as Fedora fills): the 44 failures are those of the same files
+in the full run. Its own job server (`bundle exec sidekiq`) then ran two
+of its jobs, one scheduled, and a sidekiq-cron job, from the five cron
+jobs its initializer creates, on Sidekiq and on robin-compat alike. It
+set `Sidekiq.compatible_with = "6.5"`.
+
 Gumroad ran the 497 of its 1,925 spec files that touch Sidekiq: those
 under `spec/sidekiq` and `spec/jobs`, and any that name Sidekiq or push
 a job. It installs Sidekiq Pro only with a license, so its run on
@@ -154,5 +164,6 @@ paths through robin-compat's stand-in.
 | App | Why |
 |---|---|
 | [Public Lab plots2](https://github.com/publiclab/plots2) | It runs Ruby 2.7 and Rails 5.2, below Robin's Ruby 3.3 and Rails 6.1. |
+| [Hyku](https://github.com/samvera/hyku) | It runs its jobs on GoodJob (its `.env` and every deploy set `HYRAX_ACTIVE_JOB_QUEUE=good_job`). Sidekiq is only its fallback, and there Sidekiq 7.3 refuses the `thread_safe:` Redis option its initializer passes. |
 | [Lobsters](https://github.com/lobsters/lobsters) | It had the sidekiq gem in its Gemfile from 2023 to 2024 but never used it. |
 | [Human Essentials](https://github.com/rubyforgood/human-essentials) | Its last commit with Sidekiq (2021) runs Ruby 2.7 and Sidekiq 6.3, below what Robin and robin-compat support. |
