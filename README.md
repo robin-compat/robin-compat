@@ -213,6 +213,10 @@ what depends on it:
   `namespace`).
 - Before 7.3, a Hash of arguments in a sidekiq-scheduler schedule has its
   keys symbolized, as sidekiq-scheduler 5 does with Active Support.
+- Before 7.0, a job pushed with arguments that aren't JSON-native (a
+  `Time`, a Symbol) logs a warning and is pushed, as Sidekiq 6.5 does by
+  default, rather than raising. `Sidekiq.strict_args!` after it turns
+  the check back on.
 - Before 7.1, `push_bulk` returns only the jids of the jobs it pushed, as
   Sidekiq 7.0 does, not a `nil` for each job middleware stopped. And a
   testing mode set without a block (`Sidekiq::Testing.fake!`) inside

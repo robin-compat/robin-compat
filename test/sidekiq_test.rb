@@ -4,6 +4,12 @@ require_relative "test_helper"
 require "open3"
 require "rbconfig"
 
+class SidekiqTestComplexArgsJob
+  include Sidekiq::Job
+
+  def perform(*) = nil
+end
+
 class SidekiqModuleTest < RobinCompatTest
   cover "Sidekiq."
 
@@ -325,6 +331,25 @@ class SidekiqModuleTest < RobinCompatTest
     assert_equal "6.5", Sidekiq.compatible_with
     assert_true Sidekiq.compatible_before?("7.0")
     assert_equal :seconds, config.job_timestamps
+    assert_equal :warn, config.strict_args
+  end
+
+  # Sidekiq 6.5 warns about arguments that aren't JSON-native, and pushes
+  # the job (Panoptes passes a Time). Sidekiq 7 raises.
+  def test_compatible_with_sidekiq_6_5_warns_about_complex_arguments
+    Sidekiq.compatible_with = "6.5"
+    log = StringIO.new
+    config.logger = Logger.new(log)
+
+    assert_kind_of String, SidekiqTestComplexArgsJob.perform_async(Time.at(0).utc)
+
+    assert_includes log.string, "must be JSON-native types"
+    Sidekiq.strict_args!
+
+    assert_equal :raise, config.strict_args
+    Sidekiq.compatible_with = "7.0"
+
+    assert_equal :raise, config.strict_args
   end
 
   def test_compatible_with
@@ -365,6 +390,11 @@ class SidekiqModuleTest < RobinCompatTest
     Sidekiq.defaults!(fresh = Robin::Config.new)
 
     assert_equal :seconds, fresh.job_timestamps
+    assert_equal :raise, fresh.strict_args
+    Sidekiq.compatible_with = "6.5"
+    Sidekiq.defaults!(fresh = Robin::Config.new)
+
+    assert_equal :warn, fresh.strict_args
   end
 
   # Sidekiq::Scheduled and SidekiqUniqueJobs load when they're used, as

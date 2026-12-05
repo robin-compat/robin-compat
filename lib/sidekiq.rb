@@ -26,8 +26,10 @@ module Sidekiq
     # Sidekiq 7 processes sharing the Redis can run Robin's jobs, and Pro's
     # StatsD metrics have no "sidekiq." prefix. Before 7.3, a Hash of
     # arguments in a sidekiq-scheduler schedule has its keys symbolized (as
-    # sidekiq-scheduler 5 does, with Active Support), and before 7.1,
-    # push_bulk leaves out the jobs middleware stopped.
+    # sidekiq-scheduler 5 does, with Active Support), before 7.1,
+    # push_bulk leaves out the jobs middleware stopped, and before 7.0, a
+    # job's arguments that aren't JSON-native are warned about rather than
+    # refused (an app's strict_args! set after this decides otherwise).
     def compatible_with = @compatible_with&.to_s || "8.1"
 
     def compatible_with=(version)
@@ -36,6 +38,7 @@ module Sidekiq
 
       @compatible_with = parsed
       Robin.config.job_timestamps = compatible_before?("8.0") ? :seconds : :milliseconds
+      Robin.config.strict_args = :warn if compatible_before?("7.0")
     end
 
     # Whether the app was written for a Sidekiq older than +version+.
@@ -303,6 +306,7 @@ module Sidekiq
     end
     config.max_retries = 25 if config.max_retries == 20
     config.job_timestamps = :seconds if compatible_before?("8.0")
+    config.strict_args = :warn if compatible_before?("7.0")
     config.retry_backoff ||= Job::RETRY_BACKOFF
     # Sidekiq's default logger is a Sidekiq::Logger, which apps' tests
     # expect (expect_any_instance_of(Sidekiq::Logger), say): Robin's

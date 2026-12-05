@@ -112,6 +112,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `Sidekiq.compatible_with` before 7.0 warns about a job's arguments
+  that aren't JSON-native and pushes it, as Sidekiq 6.5 does by default,
+  rather than raising. Panoptes passes a `Time`.
 - Iterable jobs (`Sidekiq::IterableJob`) follow Sidekiq's lifecycle:
   `on_stop` runs whenever iterating stops, before `on_complete` too, and
   `throw :abort` ends the job as done (`throw :abort, false` stops it,
