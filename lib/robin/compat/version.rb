@@ -2,7 +2,7 @@
 
 module Robin
   module Compat
-    VERSION = "0.2.0"
+    VERSION = "0.3.0"
 
     # The robin versions robin-compat works with, released on their own:
     # from the lowest one CI tests (the lowest-robin job), up to robin's
