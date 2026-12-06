@@ -140,9 +140,10 @@ worker concerns, without Gitaly (the specs that need it fail on both
 runs). Its run on robin-compat set `Sidekiq.compatible_with = "7.3"`, as
 the README describes for apps written for Sidekiq 7, and let through
 the three checks that raise unless Sidekiq is exactly 7.3.9 (they guard
-GitLab's patches of Sidekiq's internals). It ran on robin after 0.2.0:
-GitLab's client middleware needs the job's class as the push gave it,
-and stops pushes by returning false, which robin 0.2.0 doesn't follow.
+GitLab's patches of Sidekiq's internals). It needs robin 0.3.0, which
+robin-compat 0.3.0 requires: GitLab's client middleware needs the job's
+class as the push gave it, and stops pushes by returning false, which
+robin 0.2.0 doesn't follow.
 
 Avalon's specs run its jobs with Active Job's test adapter, so its run
 took the 45 of its 163 spec files that enqueue or run jobs, with its

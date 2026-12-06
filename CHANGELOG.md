@@ -112,6 +112,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- robin-compat needs robin 0.3 (from 0.3.0 up to, not including, 0.4).
+  GitLab's client middleware needs what robin 0.3.0 does: it gets the
+  job's class as the push gave it, and returning `false` stops the push.
 - Outside Robin's server in a Rails app, `Sidekiq.logger` (and a job's
   `logger`) is a `Sidekiq::Logger`, as on Sidekiq, that hands each line
   to `Rails.logger`, so lines still go where Rails sends them. It was
