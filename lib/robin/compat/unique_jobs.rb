@@ -221,14 +221,16 @@ module Robin
           # (Robin's unique jobs see only jobs that take a lock: one with a
           # lock option took sidekiq-unique-jobs', and one without, Robin's
           # own unique_for, which doesn't replace.)
-          replace(job_class, payload, queue) if payload.key?("lock") && UniqueJobs.replace?(payload)
+          replace(payload, queue) if payload.key?("lock") && UniqueJobs.replace?(payload)
           super
         end
 
         private
 
-        def replace(job_class, payload, queue)
-          key = Unique.lock_key(config, Unique.digest(job_class, queue, payload.fetch("args")))
+        # The digest is of the class's name, as Robin's own middleware takes
+        # it: job_class may be the class itself.
+        def replace(payload, queue)
+          key = Unique.lock_key(config, Unique.digest(payload.fetch("class"), queue, payload.fetch("args")))
           holder = redis { |c| c.call("GET", key) }
           return unless holder
 
