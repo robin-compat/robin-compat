@@ -13,7 +13,8 @@ updates:
       default-days: 7
 
   # The main Gemfile, and the interop tests' (the real Sidekiq they run
-  # against).
+  # against). An update to one gem comes as one pull request for both, not
+  # one each.
   - package-ecosystem: bundler
     directories:
       - /
@@ -22,15 +23,27 @@ updates:
       interval: daily
     cooldown:
       default-days: 7
+    allow:
+      - dependency-type: all
+    groups:
+      gems:
+        group-by: dependency-name
 
   # The interop tests' Sidekiq 8.0: it stays 8.0, so only patch releases
-  # of it are proposed.
+  # of it are proposed. Its minor and patch updates come as one pull
+  # request.
   - package-ecosystem: bundler
     directory: /test/interop/sidekiq-8.0
     schedule:
       interval: daily
     cooldown:
       default-days: 7
+    allow:
+      - dependency-type: all
+    groups:
+      sidekiq-8.0-gems:
+        update-types: [minor, patch]
+        patterns: ["*"]
     ignore:
       - dependency-name: sidekiq
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
